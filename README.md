@@ -1,5 +1,7 @@
 # Flyoobe
 
+> **Xeon 简体中文一键升级专版（非上游官方发行）**：针对 E5-2680 v4 / 32 GB / x64，自动下载官方 ISO、配置 CPU/TPM 绕过，并保留应用及现有账户。[下载预发布版](https://github.com/bestkakkoii/Flyoobe/releases) · [使用说明及验证限制](xeon_upgrade/README.md)。不强制注册或切换 Microsoft 账户。下面保留上游 README。
+
 > [!CAUTION]
 > **SECURITY ALERT: Fake websites and repositories are impersonating Flyoobe.**
 >

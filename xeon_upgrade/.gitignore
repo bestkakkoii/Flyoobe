@@ -1,0 +1,7 @@
+resolver_output.txt
+resolver_error.txt
+*.iso
+registry_backup.json
+upgrade_error.txt
+verification_*.txt
+preview.png

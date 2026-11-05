@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>flyoobe_xeon_upgrade</AssemblyName>
+    <Version>0.1.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <DebugType>none</DebugType>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=/src/xeon_upgrade</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="upgrade_worker.ps1" LogicalName="upgrade_worker.ps1" />
+    <EmbeddedResource Include="vendor/Fido.ps1" LogicalName="Fido.ps1" />
+    <EmbeddedResource Include="vendor/fido_license.txt" LogicalName="fido_license.txt" />
+    <EmbeddedResource Include="../LICENSE" LogicalName="mit_license.txt" />
+  </ItemGroup>
+</Project>
