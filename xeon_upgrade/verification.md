@@ -1,6 +1,6 @@
 # Verification record — 2026-11-05
 
-This is a prerelease; completion of a target-hardware Windows upgrade is **not verified**.
+This record distinguishes the published implementation and light checks from a completed target-hardware Windows upgrade, which is **not verified**. The owner explicitly waived additional installation testing and prohibited VM use; neither is a release prerequisite.
 
 | Check | Actual outcome |
 | --- | --- |
@@ -18,3 +18,11 @@ This is a prerelease; completion of a target-hardware Windows upgrade is **not v
 | Target E5-2680 v4 upgrade, reboot, rollback and post-upgrade account behavior | **Not tested**: no authorized disposable target clone/VM available in this session. No OS upgrade was run on the development computer. |
 
 No throughput, install-duration, full compatibility or unconditional one-click-success claim is made. Fido's initial resolution success does not prove continued Microsoft endpoint availability. Local logs are retained outside Git and should not be uploaded without review. The artifact is unsigned; Windows may display administrator authorization or reputation prompts.
+
+## Follow-up verification and owner-directed stop
+
+- The original expiring Microsoft URL was revalidated with HEAD: HTTP 200, Content-Length 9,112,440,832. Removing its authorization query returned HTTP 403; unsigned static URLs are not a supported replacement.
+- A full ISO download was deliberately interrupted after 2,725,391,360 bytes. The updated Windows PowerShell 5.1 worker received HTTP 206 and a matching Content-Range and resumed from that byte. `download_state.json` records the observed offset/total/source host without the signed query. The owner subsequently requested no additional testing; the running full-download check was stopped at approximately 77%. No final full-download/hash/signature/DISM pass is claimed. Mandatory production verification gates remain implemented.
+- `verify_worker.ps1` now passes 27 checks, including exact byte preservation, incomplete/overlong response rejection, resume offsets, the six-hour bound, bounded retry/backoff, preservation of first/last causes and rejection of unofficial transport inputs. The retry tests inject only the transport boundary and explicitly use simulated errors.
+- Installed Hyper-V and running vmms/vmcompute services were observed. Existing VM `RCMS-WIN10EVAL-20261006` was left untouched. A fixture draft was prepared but never executed. On the owner's no-VM instruction, the dedicated baseline-preparation process was stopped; no new VM or VHD was created. The unexecuted draft was archived outside Git and is not shipped.
+- A Windows 10 22H2 Simplified Chinese Pro baseline was resolved from Microsoft's live `https://go.microsoft.com/fwlink/?LinkId=841361` product catalog. The catalog specifies a 4,185,785,021-byte ESD with SHA1 `b4c440e96bd81efc6245d5fcc4682440d738e51a`. The catalog-specified HTTP download reached its stated length before the owner canceled VM preparation; its final checksum was not observed and the image was not applied. HTTPS on that exact delivery host failed with `RemoteCertificateNameMismatch`; certificate validation was not disabled. This was a canceled test input, not a release download or a production fallback. Test downloads were retained after automatic review rejected the combined cleanup command; the individual background test processes were stopped separately.

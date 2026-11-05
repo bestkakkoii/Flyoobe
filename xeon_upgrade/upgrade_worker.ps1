@@ -58,33 +58,82 @@ function Resolve-OfficialIso {
     return Assert-OfficialUrl $urls[0]
 }
 
-function Invoke-Download([uri]$Url, [string]$Destination) {
-    # Do not follow an unchecked redirect to a third-party image host.
+function Copy-IsoStream($InputStream, $OutputStream, [long]$Offset, [long]$ExpectedBytes, $Clock) {
+    $buffer = New-Object byte[] (1MB)
+    $total = $Offset
+    $last_percent = -1
+    while (($count = $InputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        if ($Clock.Elapsed.TotalHours -gt 6) { throw '下载超过 6 小时，已停止。' }
+        if ($total + $count -gt $ExpectedBytes) { throw 'ISO 下载超出声明大小，已停止。' }
+        $OutputStream.Write($buffer, 0, $count)
+        $total += $count
+        $percent = [int]($total * 100 / $ExpectedBytes)
+        if ($percent -ne $last_percent) { Write-Output "正在下载微软官方系统：$percent%"; $last_percent = $percent }
+    }
+    if ($total -ne $ExpectedBytes) { throw 'ISO 下载不完整。' }
+}
+
+function Receive-IsoAttempt([uri]$Url, [string]$Destination, $Clock) {
+    $offset = 0L
+    if (Test-Path -LiteralPath $Destination) { $offset = (Get-Item -LiteralPath $Destination).Length }
+    if ($offset -gt 16GB) { throw '现有下载文件大小异常。' }
     $request = [Net.HttpWebRequest]::Create($Url)
     $request.AllowAutoRedirect = $false
     $request.Timeout = 60000
     $request.ReadWriteTimeout = 60000
+    if ($offset -gt 0) { $request.AddRange($offset) }
     $response = $request.GetResponse()
     try {
-        if ([int]$response.StatusCode -ne 200 -or $response.ContentLength -lt 3GB -or $response.ContentLength -gt 16GB) { throw '微软 ISO 响应状态或镜像大小异常。' }
+        if ([int]$response.StatusCode -eq 200) {
+            if ($offset -gt 0) { Write-Output '服务器未接受断点续传，正在重新下载…' }
+            $offset = 0L
+            $expected_bytes = $response.ContentLength
+        } elseif ([int]$response.StatusCode -eq 206 -and $offset -gt 0) {
+            $range = [regex]::Match($response.Headers['Content-Range'], '^bytes (\d+)-(\d+)/(\d+)$')
+            if (!$range.Success -or [long]$range.Groups[1].Value -ne $offset -or
+                [long]$range.Groups[2].Value + 1 -ne [long]$range.Groups[3].Value -or
+                $response.ContentLength -ne ([long]$range.Groups[3].Value - $offset)) { throw '微软 ISO 断点响应范围异常。' }
+            $expected_bytes = [long]$range.Groups[3].Value
+        } else { throw '微软 ISO 响应状态异常。' }
+        if ($expected_bytes -lt 3GB -or $expected_bytes -gt 16GB) { throw '微软 ISO 镜像大小异常。' }
+        [pscustomobject]@{ http_status = [int]$response.StatusCode; resumed_bytes = $offset; total_bytes = $expected_bytes; source_host = $Url.DnsSafeHost; observed_utc = [DateTime]::UtcNow.ToString('o') } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'download_state.json') -Encoding UTF8
         $input_stream = $response.GetResponseStream()
-        $output_stream = [IO.File]::Create($Destination)
         try {
-            $buffer = New-Object byte[] (1MB)
-            $clock = [Diagnostics.Stopwatch]::StartNew()
-            $total = 0L
-            $last_percent = -1
-            while (($count = $input_stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-                if ($clock.Elapsed.TotalHours -gt 6) { throw '下载超过 6 小时，已停止。' }
-                $output_stream.Write($buffer, 0, $count)
-                $total += $count
-                if ($total -gt $response.ContentLength) { throw 'ISO 下载超出声明大小，已停止。' }
-                $percent = [int]($total * 100 / $response.ContentLength)
-                if ($percent -ne $last_percent) { Write-Output "正在下载微软官方系统：$percent%"; $last_percent = $percent }
-            }
-            if ($total -ne $response.ContentLength) { throw 'ISO 下载不完整。' }
-        } finally { $output_stream.Dispose(); $input_stream.Dispose() }
+            $mode = [IO.FileMode]::Create
+            if ($offset -gt 0) { $mode = [IO.FileMode]::Append }
+            $output_stream = [IO.File]::Open($Destination, $mode, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            try { Copy-IsoStream $input_stream $output_stream $offset $expected_bytes $Clock }
+            finally { $output_stream.Dispose() }
+        } finally { $input_stream.Dispose() }
     } finally { $response.Dispose() }
+}
+
+function Invoke-Download([uri]$Url, [string]$Destination) {
+    $Url = Assert-OfficialUrl $Url.AbsoluteUri
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $first_cause = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            if ($clock.Elapsed.TotalHours -gt 6) { throw '下载超过 6 小时，已停止。' }
+            Receive-IsoAttempt $Url $Destination $clock
+            return
+        } catch {
+            if ($null -eq $first_cause) { $first_cause = $_ }
+            $transport_error = $_.Exception
+            while ($null -ne $transport_error.InnerException -and $transport_error -isnot [Net.WebException]) { $transport_error = $transport_error.InnerException }
+            $http_status = $null
+            if ($transport_error -is [Net.WebException] -and $null -ne $transport_error.Response) { $http_status = [int]$transport_error.Response.StatusCode }
+            $entry = "attempt=$attempt; hresult=$($transport_error.HResult); http=$http_status; first=$($first_cause.Exception.Message); current=$($_.Exception.Message)"
+            Add-Content -LiteralPath (Join-Path $PSScriptRoot 'download_error.txt') -Value $entry -Encoding UTF8
+            $permanent = $null -ne $http_status -and $http_status -in @(400, 401, 403, 404, 416)
+            if ($attempt -eq 3 -or $permanent -or $clock.Elapsed.TotalHours -gt 6) {
+                throw "微软 ISO 下载失败。首次原因：$($first_cause.Exception.Message)；最后原因：$($_.Exception.Message)"
+            }
+            Write-Output "下载中断，正在自动续传（$attempt/2）…"
+            Start-Sleep -Seconds (3 * $attempt)
+        }
+    }
 }
 
 function Assert-MicrosoftSignature([string]$Path) {

@@ -5,3 +5,5 @@ The owner requested a fork of builtbybel/Flyoobe that performs an in-place upgra
 Read [xeon_upgrade/README.md](xeon_upgrade/README.md) for architecture, safety boundaries, validation and limitations. Original source and MIT notices remain intact. The custom entry point is `xeon_upgrade/xeon_upgrade.csproj`; it does not build the full upstream toolbox or its NuGet dependencies.
 
 Build with the pinned installed .NET SDK. Use Windows PowerShell 5.1 to verify the worker, because that is the deployed runtime. Preserve the UTF-8 BOM in worker/test scripts for PowerShell 5.1 Chinese decoding. Do not claim successful Windows installation without a completed target-device run.
+
+Owner clarification: do not use VMs; the development machine cannot afford them. The owner requests a small upstream specialization without additional installation testing. Limit remaining verification to the necessary build and release checks; do not make a real OS upgrade or a VM run a release prerequisite. Existing light-check results may be reported accurately.

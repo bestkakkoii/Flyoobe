@@ -31,6 +31,47 @@ Assert-True ([BitConverter]::ToUInt32([BitConverter]::GetBytes([int]-1047526896)
 $tokens = $null; $parse_errors = $null
 [Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot/upgrade_worker.ps1", [ref]$tokens, [ref]$parse_errors) | Out-Null
 Assert-True ($parse_errors.Count -eq 0) 'Worker parsing failed'
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$input_stream = New-Object IO.MemoryStream(,[byte[]](1, 2, 3, 4, 5))
+$output_stream = New-Object IO.MemoryStream
+try {
+    Copy-IsoStream $input_stream $output_stream 0 5 $clock | Out-Null
+    Assert-True ([BitConverter]::ToString($output_stream.ToArray()) -eq '01-02-03-04-05') 'Download bytes changed'
+    $input_stream.Position = 0; $output_stream.SetLength(0)
+    Assert-Throws { Copy-IsoStream $input_stream $output_stream 0 6 $clock } 'Truncated download accepted'
+    $input_stream.Position = 0; $output_stream.SetLength(0)
+    Assert-Throws { Copy-IsoStream $input_stream $output_stream 0 4 $clock } 'Overlong download accepted'
+    Assert-True ($output_stream.Length -eq 0) 'Overlong response wrote past its declared bound'
+    $input_stream.Position = 2; $output_stream.SetLength(0)
+    Copy-IsoStream $input_stream $output_stream 2 5 $clock | Out-Null
+    Assert-True ([BitConverter]::ToString($output_stream.ToArray()) -eq '03-04-05') 'Resume offset handling failed'
+    $input_stream.Position = 0; $output_stream.SetLength(0)
+    $expired_clock = [pscustomobject]@{ Elapsed = [pscustomobject]@{ TotalHours = 7 } }
+    Assert-Throws { Copy-IsoStream $input_stream $output_stream 0 5 $expired_clock } 'Six-hour download bound ignored'
+} finally { $input_stream.Dispose(); $output_stream.Dispose() }
+$original_attempt = (Get-Item Function:Receive-IsoAttempt).ScriptBlock
+$script:attempt_count = 0
+$script:retry_delays = @()
+try {
+    function Start-Sleep([int]$Seconds) { $script:retry_delays += $Seconds }
+    function Receive-IsoAttempt {
+        $script:attempt_count++
+        if ($script:attempt_count -lt 3) { throw (New-Object IO.IOException("simulated interruption $script:attempt_count")) }
+    }
+    Invoke-Download 'https://software.download.prss.microsoft.com/test.iso' 'unused-test-destination' | Out-Null
+    Assert-True ($script:attempt_count -eq 3 -and ($script:retry_delays -join ',') -eq '3,6') 'Transient download recovery failed'
+    $script:attempt_count = 0
+    function Receive-IsoAttempt { $script:attempt_count++; throw (New-Object IO.IOException("simulated cause $script:attempt_count")) }
+    $failure = ''
+    try { Invoke-Download 'https://software.download.prss.microsoft.com/test.iso' 'unused-test-destination' | Out-Null } catch { $failure = $_.Exception.Message }
+    Assert-True ($script:attempt_count -eq 3 -and $failure -match 'simulated cause 1' -and $failure -match 'simulated cause 3') 'Retry bound or first/last cause lost'
+    $script:attempt_count = 0
+    Assert-Throws { Invoke-Download 'https://evil.example/test.iso' 'unused-test-destination' } 'Download entry point accepted an unofficial host'
+    Assert-True ($script:attempt_count -eq 0) 'Untrusted URL reached the transport'
+} finally {
+    Set-Item Function:Receive-IsoAttempt $original_attempt
+    Remove-Item Function:Start-Sleep
+}
 if ($Network -or $Download) {
     $hash = Get-OfficialHash
     Assert-True ($hash -match '^[A-F0-9]{64}$') 'Official hash unavailable'

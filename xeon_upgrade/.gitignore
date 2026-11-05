@@ -3,5 +3,7 @@ resolver_error.txt
 *.iso
 registry_backup.json
 upgrade_error.txt
+download_error.txt
+download_state.json
 verification_*.txt
 preview.png
