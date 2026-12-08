@@ -1,6 +1,6 @@
 # Flyoobe
 
-> **Xeon 简体中文一键升级专版（非上游官方发行）**：针对 E5-2680 v4 / 32 GB / x64，自动下载官方 ISO、配置 CPU/TPM 绕过，并保留应用及现有账户。[下载特化版](https://github.com/bestkakkoii/Flyoobe/releases/latest) · [使用说明](xeon_upgrade/README.md)。不强制注册或切换 Microsoft 账户。下面保留上游 README。
+> **本分支：Windows 11 26H2 專業工作站版升級工具（非上游官方發行）**。目前原始碼版本為 **0.2.0**，依實際 amd64／CPU 指令能力支援多種 Intel、AMD 處理器，保留應用程式、檔案及既有帳號，並提供可追查錯誤與可還原設定。[使用與建置說明](xeon_upgrade/README.md) · [本次變更](xeon_upgrade/release_notes.md) · [驗證紀錄](xeon_upgrade/verification.md)。**尚未發布 0.2.0 安裝檔；現有 `xeon-v0.1.1` 發行檔仍有 Xeon 型號限制。** 以下保留上游 README；其中下載連結屬於 builtbybel 的上游產品。
 
 > [!CAUTION]
 > **SECURITY ALERT: Fake websites and repositories are impersonating Flyoobe.**
