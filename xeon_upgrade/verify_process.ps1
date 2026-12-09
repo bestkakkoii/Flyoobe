@@ -33,7 +33,7 @@ function Initialize-ProcessFixture([string]$Name) {
     $script:process_wait_failure = $false
     $script:process_dispose_failure = $false
     $script:process_exit_code = 0
-    $script:process_timeout_result = $false
+    $script:process_timeout_result = $true
     $script:fake_process = $null
     $directory = Join-Path $script:process_fixture_root $Name
     $null = [IO.Directory]::CreateDirectory($directory)
@@ -45,6 +45,8 @@ try {
     [Console]::SetError($captured_error)
 
     function Write-AtomicJson([string]$Path, $Value) {
+        # These fixtures inject result-journal failures, independently of progress telemetry.
+        if ([IO.Path]::GetFileName($Path) -ne 'result.json') { return & $script:process_atomic_writer $Path $Value }
         $script:atomic_write_count++
         if ($script:atomic_fail_from_call -gt 0 -and $script:atomic_write_count -ge $script:atomic_fail_from_call) {
             throw [IO.IOException]::new('injected_process_diagnostic_disk_failure')
@@ -90,7 +92,7 @@ try {
     $script:atomic_fail_from_call = 2
     $script:process_exit_code = 3010
     $result = Invoke-RecordedProcess 'install' 'mock_process.exe' '/fixture'
-    Assert-ProcessCondition ($script:process_start_count -eq 1 -and $script:fake_process.wait_calls.Count -eq 1) 'Post-start logging failure abandoned the process wait.'
+    Assert-ProcessCondition ($script:process_start_count -eq 1 -and $script:fake_process.wait_calls.Count -eq 2) 'Post-start logging failure abandoned the process wait.'
     Assert-ProcessCondition ($result.exit_code -eq 3010 -and $result.status -eq 'exited' -and $result.exit_hex -eq '0x00000BC2') 'Post-start logging failure replaced the actual process result.'
     Assert-ProcessCondition (!$script:setup_process_active) 'Known process exit did not release installation ownership.'
     Assert-ProcessCondition ($script:fake_process.kill_calls -eq 0 -and $script:fake_process.dispose_calls -eq 1) 'Logging failure killed the installer or leaked the wrapper.'

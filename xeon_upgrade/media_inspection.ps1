@@ -90,7 +90,52 @@ function Invoke-MediaDism([string]$Executable, [string]$Operation, [string]$Argu
     return $result
 }
 
-function Get-WorkstationImage([string]$Root, $Language) {
+function Get-CapturedMediaTarget($Language, $Descriptor) {
+    if ($null -eq $Descriptor) { throw [ArgumentNullException]::new('Descriptor', 'Image inspection requires the official media descriptor captured for this run.') }
+    foreach ($name in @('release', 'culture', 'architecture', 'sha256')) {
+        $property = $Descriptor.PSObject.Properties[$name]
+        if ($null -eq $property -or $property.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($property.Value)) {
+            throw [IO.InvalidDataException]::new("The captured media descriptor has no valid '$name' field.")
+        }
+    }
+    if ($Descriptor.release -cnotmatch '^[0-9]{2}H[12]\z') { throw [IO.InvalidDataException]::new('The captured Windows release is invalid.') }
+    if ($Descriptor.architecture -cne 'x64') { throw [IO.InvalidDataException]::new('The captured media architecture must be x64.') }
+    if ($Descriptor.sha256 -notmatch '^[A-Fa-f0-9]{64}\z') { throw [IO.InvalidDataException]::new('The captured official ISO SHA256 is invalid.') }
+    if ($null -eq $Language -or $null -eq $Language.PSObject.Properties['culture'] -or
+        $Language.culture -isnot [string] -or $Language.culture -notmatch '^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})+\z' -or
+        $Descriptor.culture -ine $Language.culture) { throw [IO.InvalidDataException]::new('The captured media culture does not match the measured installation language.') }
+    return [pscustomobject]@{ release = $Descriptor.release; culture = $Language.culture; architecture = 'x64'; sha256 = $Descriptor.sha256.ToUpperInvariant() }
+}
+
+function Get-InspectedImageTarget($Target, $VersionInfo) {
+    foreach ($name in @('DisplayVersion', 'CurrentBuildNumber', 'EditionID', 'CurrentMajorVersionNumber', 'CurrentMinorVersionNumber', 'UBR')) {
+        if ($null -eq $VersionInfo -or $null -eq $VersionInfo.PSObject.Properties[$name] -or $null -eq $VersionInfo.$name) {
+            throw [IO.InvalidDataException]::new("The offline image SOFTWARE hive has no '$name' value.")
+        }
+    }
+    foreach ($name in @('CurrentMajorVersionNumber', 'CurrentMinorVersionNumber', 'UBR')) {
+        if ($VersionInfo.$name -isnot [int] -or $VersionInfo.$name -lt 0) { throw [IO.InvalidDataException]::new("The offline image SOFTWARE hive has an invalid '$name' DWORD value.") }
+    }
+    $build = 0
+    if ($VersionInfo.CurrentBuildNumber -isnot [string] -or $VersionInfo.CurrentBuildNumber -notmatch '^[1-9][0-9]*\z' -or
+        ![int]::TryParse($VersionInfo.CurrentBuildNumber, [ref]$build) -or $build -lt 22000 -or
+        $VersionInfo.CurrentMajorVersionNumber -ne 10 -or $VersionInfo.CurrentMinorVersionNumber -ne 0) {
+        throw [IO.InvalidDataException]::new('The offline image does not report a complete Windows 11 version (10.0, build 22000 or newer).')
+    }
+    if ($VersionInfo.DisplayVersion -isnot [string] -or $VersionInfo.DisplayVersion -cne $Target.release -or
+        $VersionInfo.EditionID -isnot [string] -or $VersionInfo.EditionID -cne 'ProfessionalWorkstation') {
+        throw [InvalidOperationException]::new("映像实际版本与本次官方目标不符：预期 $($Target.release) / ProfessionalWorkstation，实际 $($VersionInfo.DisplayVersion) / $build / $($VersionInfo.EditionID) / $($VersionInfo.UBR)。")
+    }
+    return [pscustomobject]@{
+        release = $VersionInfo.DisplayVersion; edition = $VersionInfo.EditionID
+        version = ([version]::new(10, 0, $build, $VersionInfo.UBR)).ToString()
+        culture = $Target.culture; architecture = $Target.architecture
+    }
+}
+
+function Get-WorkstationImage([string]$Root, $Language, $Descriptor) {
+    # Capture scalar values before native work; resolving another release mid-run is forbidden.
+    $captured_target = Get-CapturedMediaTarget $Language $Descriptor
     $dism = Join-Path $Root 'sources/dism.exe'
     if (!(Test-Path -LiteralPath $dism -PathType Leaf -ErrorAction Stop)) { throw [IO.FileNotFoundException]::new('The verified media does not provide a matching DISM engine; older host DISM cannot inspect this image.', $dism) }
     $null = Assert-MicrosoftSignature $dism
@@ -112,7 +157,7 @@ function Get-WorkstationImage([string]$Root, $Language) {
         $arguments = Get-MediaDismArgument -Action inventory -ImagePath $wim -Index $index -ScratchPath $scratch -LogPath (Join-Path $script:run_directory ($operation + '_dism.log'))
         $detail = Invoke-MediaDism $dism $operation $arguments
         $image = ConvertFrom-DismImageInfo ([IO.File]::ReadAllText($detail.stdout)) $index
-        if ($image.edition -eq 'ProfessionalWorkstation' -and $image.architecture -eq 'x64' -and $image.default_language -eq $Language.culture) { $matching += $image }
+        if ($image.edition -eq 'ProfessionalWorkstation' -and $image.architecture -eq $captured_target.architecture -and $image.default_language -eq $captured_target.culture) { $matching += $image }
     }
     if ($matching.Count -ne 1) { throw [InvalidOperationException]::new('官方镜像没有唯一匹配原始默认语言的 x64 专业工作站版。') }
     $image = $matching[0]
@@ -143,14 +188,13 @@ function Get-WorkstationImage([string]$Root, $Language) {
         $loaded = $true
         $key = Get-Item -LiteralPath ('Registry::HKEY_LOCAL_MACHINE/' + $hive_name + '/Microsoft/Windows NT/CurrentVersion') -ErrorAction Stop
         try {
-            $release = [string]$key.GetValue('DisplayVersion', $null)
-            $build = [string]$key.GetValue('CurrentBuildNumber', $null)
-            $edition = [string]$key.GetValue('EditionID', $null)
-            $revision = $key.GetValue('UBR', $null)
-            if ($release -ne '26H2' -or $build -ne '26300' -or $edition -ne 'ProfessionalWorkstation' -or $null -eq $revision) {
-                throw [InvalidOperationException]::new("映像实际版本不是已确认的 26H2 专业工作站版：$release / $build / $edition / $revision")
+            $version_info = [pscustomobject]@{
+                DisplayVersion = $key.GetValue('DisplayVersion', $null); CurrentBuildNumber = $key.GetValue('CurrentBuildNumber', $null)
+                EditionID = $key.GetValue('EditionID', $null); UBR = $key.GetValue('UBR', $null)
+                CurrentMajorVersionNumber = $key.GetValue('CurrentMajorVersionNumber', $null); CurrentMinorVersionNumber = $key.GetValue('CurrentMinorVersionNumber', $null)
             }
-            return [pscustomobject]@{ image_path = $wim; image_index = $image.image_index; edition = $edition; release = $release; version = "10.0.$build.$revision"; culture = $Language.culture; architecture = 'x64'; inspection_engine = [pscustomobject]@{ path = $dism; version = $engine_version.FileVersion } }
+            $inspected = Get-InspectedImageTarget $captured_target $version_info
+            return [pscustomobject]@{ image_path = $wim; image_index = $image.image_index; edition = $inspected.edition; release = $inspected.release; version = $inspected.version; culture = $inspected.culture; architecture = $inspected.architecture; inspection_engine = [pscustomobject]@{ path = $dism; version = $engine_version.FileVersion } }
         } finally { try { $key.Dispose() } catch { Add-CleanupError $_ 'close_image_registry' } }
     } finally {
         if ($loaded) {

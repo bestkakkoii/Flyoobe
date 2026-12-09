@@ -6,10 +6,10 @@ function Assert-True([bool]$Condition, [string]$Message) {
     if (!$Condition) { throw $Message }
     $script:passed++
 }
-function Assert-ActionFailure([scriptblock]$Action, [string]$Message) {
+function Assert-ActionFailure([scriptblock]$Action, [string]$Message, [string]$ExpectedCause = '') {
     $failure = $null
     try { $null = & $Action } catch { $failure = $_ }
-    Assert-True ($null -ne $failure) $Message
+    Assert-True ($null -ne $failure -and (!$ExpectedCause -or $failure.Exception.ToString().Contains($ExpectedCause))) $Message
 }
 # Documented English fields; image display names deliberately contain unrelated/localized text.
 $inventory = "Index : 1`r`nName : Windows 11 Home`r`nIndex : 6`r`nName : Windows 11 Pro for Workstations`r`n"
@@ -57,4 +57,44 @@ Assert-True ($export.Contains('/SourceIndex:6') -and $export.Contains('/Compress
 Assert-ActionFailure { Get-MediaDismArgument -Action mount -ImagePath 'D:\sources\install.wim' -Index 0 -MountPath 'C:\mount' @base } 'Zero mount index was accepted'
 Assert-ActionFailure { ConvertTo-DismPathArgument 'C:\bad" /OtherOption' } 'Quoted path injection was accepted'
 Assert-ActionFailure { ConvertTo-DismPathArgument "C:\bad`npath" } 'Multiline path was accepted'
+
+# These are captured metadata fixtures, not claims that an illustrative future release exists.
+$language = [pscustomobject]@{ culture = 'zh-TW' }
+$descriptor = [pscustomobject]@{ release = '25H2'; culture = 'zh-TW'; architecture = 'x64'; sha256 = ('a' * 64) }
+$captured = Get-CapturedMediaTarget $language $descriptor
+Assert-True ($captured.release -eq '25H2' -and $captured.sha256 -ceq ('A' * 64)) 'Captured metadata was replaced by a hardcoded release or changed hash'
+$descriptor.release = '26H2'
+Assert-True ($captured.release -eq '25H2') 'The captured target changed after the source object was modified'
+$descriptor.release = '25H2'
+Assert-ActionFailure { Get-WorkstationImage 'missing_fixture_media' $language } 'Missing descriptor did not fail before native work' 'Descriptor'
+foreach ($case in @(
+    @('release', 'latest', 'release'), @('release', "25H2`n", 'release'),
+    @('culture', 'en-US', 'culture'), @('architecture', 'arm64', 'architecture'),
+    @('sha256', 'truncated', 'SHA256'), @('sha256', (('a' * 64) + "`n"), 'SHA256')
+)) {
+    $invalid = $descriptor.PSObject.Copy(); $invalid.($case[0]) = $case[1]
+    Assert-ActionFailure { Get-CapturedMediaTarget $language $invalid } ("Invalid captured $($case[0]) was accepted") $case[2]
+}
+$missing_hash = $descriptor.PSObject.Copy(); $missing_hash.PSObject.Properties.Remove('sha256')
+Assert-ActionFailure { Get-CapturedMediaTarget $language $missing_hash } 'Missing official hash was accepted' 'sha256'
+$version_info = [pscustomobject]@{
+    DisplayVersion = '25H2'; CurrentBuildNumber = '26200'; EditionID = 'ProfessionalWorkstation'
+    CurrentMajorVersionNumber = 10; CurrentMinorVersionNumber = 0; UBR = 1000
+}
+$inspected = Get-InspectedImageTarget $captured $version_info
+Assert-True ($inspected.release -eq '25H2' -and $inspected.version -eq '10.0.26200.1000' -and $inspected.culture -eq 'zh-TW' -and $inspected.architecture -eq 'x64') 'The actual complete image version was not preserved'
+$future_descriptor = $descriptor.PSObject.Copy(); $future_descriptor.release = '27H2'
+$future_image = $version_info.PSObject.Copy(); $future_image.DisplayVersion = '27H2'; $future_image.CurrentBuildNumber = '27000'
+$future = Get-InspectedImageTarget (Get-CapturedMediaTarget $language $future_descriptor) $future_image
+Assert-True ($future.release -eq '27H2' -and $future.version -eq '10.0.27000.1000') 'Image verification still depends on a fixed release/build table'
+foreach ($case in @(
+    @('DisplayVersion', '26H2'), @('EditionID', 'Professional'), @('CurrentBuildNumber', '19045'),
+    @('CurrentBuildNumber', '2147483648'), @('CurrentBuildNumber', "26200`n"),
+    @('CurrentMajorVersionNumber', 6), @('CurrentMinorVersionNumber', 1), @('UBR', -1), @('UBR', '1000')
+)) {
+    $invalid = $version_info.PSObject.Copy(); $invalid.($case[0]) = $case[1]
+    Assert-ActionFailure { Get-InspectedImageTarget $captured $invalid } ("Invalid offline image $($case[0]) was accepted")
+}
+$missing_revision = $version_info.PSObject.Copy(); $missing_revision.PSObject.Properties.Remove('UBR')
+Assert-ActionFailure { Get-InspectedImageTarget $captured $missing_revision } 'Missing image revision was invented' 'UBR'
 Write-Output "PASS: $script:passed media metadata/argument checks; Windows DISM, registry mounting and actual ISO inspection were not executed."

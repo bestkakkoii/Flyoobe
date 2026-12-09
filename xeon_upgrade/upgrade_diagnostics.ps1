@@ -2,8 +2,20 @@
 Set-StrictMode -Version Latest
 
 function Protect-DiagnosticText([string]$Text) {
+    # API error bodies may embed URLs in escaped JSON strings. Normalize only slash escapes.
+    for ($depth = 0; $depth -lt 8 -and $Text.Contains('\/'); $depth++) { $Text = $Text.Replace('\/', '/') }
     $text_value = [regex]::Replace($Text, '(?i)(https://[^\s?<>"'']+)\?[^\s<>"'']+', '$1?[redacted]')
     return [regex]::Replace($text_value, '(?i)\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}\b', '[product-key-redacted]')
+}
+
+function ConvertTo-ExceptionContext([Exception]$Exception) {
+    $context = [ordered]@{}
+    foreach ($key in $Exception.Data.Keys) {
+        $value = $Exception.Data[$key]
+        $text = if ($value -is [string] -or $value -is [ValueType] -or $null -eq $value) { [string]$value } else { ConvertTo-Json -InputObject $value -Depth 8 -Compress }
+        $context[(Protect-DiagnosticText ([string]$key))] = Protect-DiagnosticText $text
+    }
+    return [pscustomobject]$context
 }
 
 function ConvertTo-ErrorDetail($Record, [string]$Operation) {
@@ -19,7 +31,7 @@ function ConvertTo-ErrorDetail($Record, [string]$Operation) {
         $inner += [pscustomobject]@{
             type = $cause.GetType().FullName; message = Protect-DiagnosticText $cause.Message
             hresult = ('0x{0:X8}' -f ($cause.HResult -band 0xffffffffL))
-            native_code = $cause_native; stack = Protect-DiagnosticText $cause.StackTrace
+            native_code = $cause_native; stack = Protect-DiagnosticText $cause.StackTrace; context = ConvertTo-ExceptionContext $cause
         }
         if ($cause -is [AggregateException]) { foreach ($item in $cause.InnerExceptions) { $pending.Enqueue($item) } }
         elseif ($null -ne $cause.InnerException) { $pending.Enqueue($cause.InnerException) }
@@ -37,7 +49,7 @@ function ConvertTo-ErrorDetail($Record, [string]$Operation) {
         position = $position
         script_stack = Protect-DiagnosticText $Record.ScriptStackTrace
         detail = Protect-DiagnosticText ($Record | Out-String)
-        exception_text = Protect-DiagnosticText $exception.ToString()
+        exception_text = Protect-DiagnosticText $exception.ToString(); context = ConvertTo-ExceptionContext $exception
     }
 }
 
@@ -55,12 +67,15 @@ function Initialize-RunState([string]$Directory, [string]$Operation, [string]$Re
     $script:result_path = Join-Path $Directory $ResultName
     $script:primary_error_record = $null
     $script:setup_process_active = $false
+    $script:progress_clock = [Diagnostics.Stopwatch]::StartNew()
+    $script:progress_sequence = 0L; $script:progress_last_milliseconds = -1000.0
+    $script:progress_write_failed = $false
     $script:run_state = [pscustomobject][ordered]@{
         schema_version = 1; run_id = [IO.Path]::GetFileName($Directory.TrimEnd('\', '/'))
         operation = $Operation; status = 'running'; stage = 'initialize'; message = '正在准备升级任务。'
         started_utc = [DateTime]::UtcNow.ToString('o'); updated_utc = [DateTime]::UtcNow.ToString('o')
         primary_error = $null; cleanup_errors = @(); diagnostic_errors = @(); steps = @(); processes = @()
-        setup_logs = @(); hardware = $null; language = $null; media = $null; settings = @()
+        setup_logs = @(); hardware = $null; language = $null; media = $null; media_input = $null; progress = $null; settings = @()
     }
     Write-RunState -Required
 }
@@ -78,6 +93,100 @@ function Write-RunState([switch]$Required) {
     }
 }
 
+# Stage-local measurements only. No synthetic whole-upgrade percentage is emitted.
+function Write-UpgradeProgress {
+    [CmdletBinding()]
+    param(
+        [ValidateSet('indeterminate', 'bytes', 'percent')][string]$Kind = 'indeterminate',
+        [Nullable[long]]$CompletedBytes = $null, [Nullable[long]]$TotalBytes = $null,
+        [Nullable[double]]$Percent = $null, [Nullable[double]]$BytesPerSecond = $null,
+        [Nullable[double]]$EtaSeconds = $null, [string]$Message = '', [string]$Activity = '',
+        [Nullable[int]]$Attempt = $null, [Nullable[int]]$MaxAttempts = $null, [switch]$Force
+    )
+    if ($Kind -eq 'bytes') {
+        if ($null -eq $CompletedBytes -or $null -eq $TotalBytes -or $TotalBytes -le 0 -or $CompletedBytes -lt 0 -or $CompletedBytes -gt $TotalBytes) {
+            throw [ArgumentException]::new('Progress byte boundaries are invalid.')
+        }
+        $Percent = [Math]::Floor(10000.0 * $CompletedBytes / $TotalBytes) / 100.0
+    }
+    if (($null -ne $Percent -and ([double]::IsNaN($Percent) -or [double]::IsInfinity($Percent) -or $Percent -lt 0 -or $Percent -gt 100)) -or
+        ($null -ne $BytesPerSecond -and ([double]::IsNaN($BytesPerSecond) -or [double]::IsInfinity($BytesPerSecond) -or $BytesPerSecond -lt 0)) -or
+        ($null -ne $EtaSeconds -and ([double]::IsNaN($EtaSeconds) -or [double]::IsInfinity($EtaSeconds) -or $EtaSeconds -lt 0))) {
+        throw [ArgumentException]::new('Progress measurements must be finite and within their documented range.')
+    }
+    if ($Kind -eq 'percent' -and $null -eq $Percent) { throw [ArgumentException]::new('Percentage progress requires an observed percentage.') }
+    if ($Kind -eq 'indeterminate') { $Percent = $null; $CompletedBytes = $null; $TotalBytes = $null; $BytesPerSecond = $null; $EtaSeconds = $null }
+    if (!$Force -and ($script:progress_clock.Elapsed.TotalMilliseconds - $script:progress_last_milliseconds) -lt 500) { return }
+    $script:progress_last_milliseconds = $script:progress_clock.Elapsed.TotalMilliseconds
+    $script:progress_sequence++
+    if (!$Message) { $Message = $script:run_state.message }
+    $target = $null
+    if ($null -ne $script:run_state.media) {
+        $version = $null
+        if ($null -ne $script:run_state.media.PSObject.Properties['image']) { $version = $script:run_state.media.image.version }
+        elseif ($null -ne $script:run_state.media.PSObject.Properties['version']) { $version = $script:run_state.media.version }
+        $target = [pscustomobject]@{ release = $script:run_state.media.release; edition = 'ProfessionalWorkstation'; version = $version; culture = $script:run_state.media.culture }
+    }
+    $snapshot = [pscustomobject][ordered]@{
+        schema_version = 1; run_id = $script:run_state.run_id; operation = $script:run_state.operation
+        sequence = $script:progress_sequence; updated_utc = [DateTime]::UtcNow.ToString('o')
+        stage = $script:run_state.stage; message = Protect-DiagnosticText $Message; status = $script:run_state.status
+        elapsed_seconds = [Math]::Round($script:progress_clock.Elapsed.TotalSeconds, 3); activity = $Activity; target = $target
+        progress = [pscustomobject]@{ kind = $Kind; completed_bytes = $CompletedBytes; total_bytes = $TotalBytes; percent = $Percent; bytes_per_second = $BytesPerSecond; eta_seconds = $EtaSeconds; attempt = $Attempt; max_attempts = $MaxAttempts }
+        steps = @($script:run_state.steps | Select-Object operation, status, started_utc, ended_utc)
+    }
+    $script:run_state.progress = $snapshot
+    if (!$script:progress_write_failed) {
+        try { $null = Write-AtomicJson (Join-Path $script:run_directory 'progress.json') $snapshot }
+        catch {
+            $script:progress_write_failed = $true
+            $script:run_state.diagnostic_errors += ConvertTo-ErrorDetail $_ 'persist_progress'
+            [Console]::Error.WriteLine('Live progress persistence failed: ' + (Protect-DiagnosticText $_.Exception.ToString()))
+            Write-RunState
+        }
+    }
+    # Text is a low-bandwidth fallback for CLI users and a failed progress file.
+    $summary = $snapshot.message
+    if ($null -ne $Percent) { $summary += (' [{0:0.00}%]' -f $Percent) }
+    Write-Information -InformationAction Continue -MessageData $summary
+}
+
+function Get-TransferMeasurement([long]$Completed, [long]$Total, [long]$Initial, [double]$ElapsedSeconds) {
+    if ($Completed -lt $Initial -or $Initial -lt 0 -or $Completed -gt $Total -or $Total -le 0 -or $ElapsedSeconds -lt 0 -or [double]::IsNaN($ElapsedSeconds) -or [double]::IsInfinity($ElapsedSeconds)) {
+        throw [ArgumentException]::new('Transfer measurement boundaries are invalid.')
+    }
+    $rate = $null; $eta = $null
+    if ($ElapsedSeconds -gt 0 -and $Completed -gt $Initial) {
+        $rate = ($Completed - $Initial) / $ElapsedSeconds
+        $eta = [Math]::Max(0.0, ($Total - $Completed) / $rate)
+        if ([double]::IsInfinity($rate) -or [double]::IsNaN($rate) -or [double]::IsInfinity($eta) -or [double]::IsNaN($eta)) {
+            throw [ArgumentException]::new('Transfer rate or ETA cannot be represented as a finite measurement.')
+        }
+    }
+    return [pscustomobject]@{ bytes_per_second = $rate; eta_seconds = $eta }
+}
+
+function ConvertFrom-NativeProgress([string]$Text) {
+    # DISM's bracketed native progress line is distinct from versions or arbitrary numbers.
+    $observed = [regex]::Matches($Text.Replace([string][char]0, ''), '\[[=\s]*(?<percent>\d{1,3}(?:\.\d+)?)%[=\s]*\]')
+    if ($observed.Count -eq 0) { return $null }
+    $percent = [double]::Parse($observed[$observed.Count - 1].Groups['percent'].Value, [Globalization.CultureInfo]::InvariantCulture)
+    if ($percent -lt 0 -or $percent -gt 100) { throw [IO.InvalidDataException]::new('Native progress is outside 0..100.') }
+    return $percent
+}
+
+function Read-NativeProgress([string]$Path) {
+    if (![IO.File]::Exists($Path)) { return $null }
+    $stream = $null
+    try {
+        $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        $null = $stream.Seek([Math]::Max(0, $stream.Length - 32768), [IO.SeekOrigin]::Begin)
+        $buffer = New-Object byte[] 32768
+        $count = $stream.Read($buffer, 0, $buffer.Length)
+        return ConvertFrom-NativeProgress ([Text.Encoding]::ASCII.GetString($buffer, 0, $count))
+    } finally { if ($null -ne $stream) { try { $stream.Dispose() } catch { Add-CleanupError $_ 'native_progress_stream_dispose' } } }
+}
+
 function Add-CleanupError($Record, [string]$Operation) {
     $script:run_state.cleanup_errors += ConvertTo-ErrorDetail $Record $Operation
     Write-RunState
@@ -89,12 +198,13 @@ function Invoke-UpgradeStep([string]$Name, [string]$Message, [scriptblock]$Actio
     $step = [pscustomobject]@{ operation = $Name; status = 'running'; started_utc = [DateTime]::UtcNow.ToString('o'); ended_utc = $null; error = $null }
     $script:run_state.steps += $step
     Write-RunState -Required
-    Write-Information -InformationAction Continue -MessageData ($Message)
+    Write-UpgradeProgress -Message $Message -Force
     try {
         $value = & $Action
         $step.status = 'succeeded'
         $step.ended_utc = [DateTime]::UtcNow.ToString('o')
         Write-RunState
+        Write-UpgradeProgress -Force
         return $value
     } catch {
         if ($null -eq $script:primary_error_record) { $script:primary_error_record = $_ }
@@ -113,7 +223,7 @@ function Write-RunFailure($Record) {
     $script:run_state.message = $script:run_state.primary_error.message
     Write-RunState
     [Console]::Error.WriteLine($script:run_state.primary_error.exception_text)
-    Write-Information -InformationAction Continue -MessageData ('操作已停止：' + $script:run_state.message)
+    Write-UpgradeProgress -Message ('操作已停止：' + $script:run_state.message) -Force
 }
 
 function ConvertTo-ExitCode($Value) {
@@ -143,14 +253,40 @@ function Invoke-RecordedProcess([string]$Operation, [string]$FilePath, [string]$
         $record.pid = $process.Id
         $record.status = 'running'
         Write-RunState
-        if ($TimeoutSeconds -gt 0 -and !$process.WaitForExit($TimeoutSeconds * 1000)) {
-            $record.status = 'timed_out'
-            try {
-                $process.Kill()
-                if (!$process.WaitForExit(10000)) { throw [TimeoutException]::new('The timed-out resolver did not terminate within ten seconds.') }
-            } catch { Add-CleanupError $_ ($Operation + '_termination') }
-            throw [TimeoutException]::new("$Operation exceeded its $TimeoutSeconds second limit; see $($record.stdout) and $($record.stderr).")
+        $activity_message = switch ($Operation) {
+            'image_export' { '正在导出安装映像…' }
+            'image_mount' { '正在挂载安装映像…' }
+            'image_unmount' { '正在清理映像挂载…' }
+            default { $script:run_state.message }
         }
+        $wait_clock = [Diagnostics.Stopwatch]::StartNew()
+        $progress_available = $true
+        do {
+            $finished = $process.WaitForExit(500)
+            if (!$finished -and $TimeoutSeconds -gt 0 -and $wait_clock.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                $record.status = 'timed_out'
+                try {
+                    $process.Kill()
+                    if (!$process.WaitForExit(10000)) { throw [TimeoutException]::new('The timed-out resolver did not terminate within ten seconds.') }
+                } catch { Add-CleanupError $_ ($Operation + '_termination') }
+                throw [TimeoutException]::new("$Operation exceeded its $TimeoutSeconds second limit; see $($record.stdout) and $($record.stderr).")
+            }
+            if ($progress_available) {
+                try {
+                    $percent = $null
+                    if ($Operation -in @('image_export', 'image_mount', 'image_unmount')) { $percent = Read-NativeProgress $record.stdout }
+                    if ($null -ne $percent) {
+                        Write-UpgradeProgress -Kind percent -Percent $percent -Activity $Operation -Message $activity_message
+                    } else {
+                        Write-UpgradeProgress -Activity $Operation -Message $activity_message
+                    }
+                } catch {
+                    $progress_available = $false
+                    $script:run_state.diagnostic_errors += ConvertTo-ErrorDetail $_ ($Operation + '_progress')
+                    Write-RunState
+                }
+            }
+        } while (!$finished)
         $process.WaitForExit()
         $record.exit_code = ConvertTo-ExitCode $process.ExitCode
         if ($Operation -in @('install', 'native_scan', 'compatibility_scan')) { $script:setup_process_active = $false }

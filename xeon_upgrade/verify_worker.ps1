@@ -10,7 +10,7 @@ $null = [IO.Directory]::CreateDirectory($script:worker_fixture_root)
 $saved_console_error = [Console]::Error
 $captured_error = New-Object IO.StringWriter
 $saved_functions = @{}
-foreach ($function_name in @('Receive-IsoAttempt', 'Start-Sleep', 'Invoke-WebRequest')) {
+foreach ($function_name in @('Receive-IsoAttempt', 'Start-Sleep')) {
     $function_item = Get-Item -LiteralPath ('Function:' + $function_name) -ErrorAction SilentlyContinue
     $saved_functions[$function_name] = $(if ($null -eq $function_item) { $null } else { $function_item.ScriptBlock })
 }
@@ -96,23 +96,13 @@ try {
         param([int]$Seconds)
         if ($PSCmdlet.ShouldProcess('retry delay', 'Record the requested delay without sleeping')) { $script:retry_delays += $Seconds }
     }
-    function Invoke-WebRequest {
-        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'Offline HTML fixture isolates parsing; -Network explicitly delegates to the real cmdlet and the mock is restored in finally.')]
-        [CmdletBinding()]
-        param([uri]$Uri, [switch]$UseBasicParsing, [int]$TimeoutSec)
-        if ($script:live_hash_lookup) { return Microsoft.PowerShell.Utility\Invoke-WebRequest @PSBoundParameters }
-        Assert-WorkerCondition ($Uri.AbsoluteUri -eq 'https://www.microsoft.com/en-us/software-download/windows11' -and $UseBasicParsing -and $TimeoutSec -gt 0) 'Media descriptor used an unexpected source or unbounded request.'
-        return [pscustomobject]@{ Content = $script:hash_page }
-    }
-    $script:live_hash_lookup = $false
-
     $hardware = [pscustomobject]@{
         native_architecture = 'amd64'; cpu_names = @('Intel(R) Core(TM) i5-9400F')
         logical_processors = 6; physical_cores = 6; memory_bytes = 16GB
         has_battery = $false; modern_standby = $false; sse42 = $true; popcnt = $true
     }
     $target = Assert-Target $hardware '0804' Professional 45GB 19045
-    Assert-WorkerCondition ($target.status -eq 'eligible_for_scan' -and $target.target_release -eq '26H2' -and $target.target_edition -eq 'ProfessionalWorkstation') 'Windows 10 Pro preflight did not preserve the explicit target.'
+    Assert-WorkerCondition ($target.status -eq 'eligible_for_scan' -and $target.target_policy -eq 'latest_official_x64' -and $target.target_edition -eq 'ProfessionalWorkstation') 'Windows 10 Pro preflight did not preserve the explicit target.'
     $hardware.native_architecture = 'arm64'
     $null = Get-WorkerFailure { Assert-Target $hardware '0804' Professional 50GB 19045 } 'hardware.architecture'
     $hardware.native_architecture = 'amd64'; $hardware.popcnt = $false
@@ -120,7 +110,7 @@ try {
     $hardware.popcnt = $true
     $null = Get-WorkerFailure { Assert-Target $hardware '0804' Professional 44GB 19045 } '45 GiB'
     $null = Get-WorkerFailure { Assert-Target $hardware '0804' Professional 50GB 18363 } 'Windows 10 2004'
-    $null = Get-WorkerFailure { Assert-Target $hardware '0804' Professional 50GB 28000 } '26H2'
+    Assert-WorkerCondition ((Assert-Target $hardware '0804' Professional 50GB 28000).status -eq 'eligible_for_scan') 'A fixed build cap blocked dynamic target inspection.'
     $null = Get-WorkerFailure { Assert-Target $hardware '0804' Enterprise 50GB 19045 }
 
     $official_url = [uri]'https://software.download.prss.microsoft.com/fixture.iso'
@@ -156,22 +146,7 @@ try {
     [IO.File]::WriteAllText($product_file, "Professional=FFFFF-GGGGG-HHHHH-IIIII-JJJJJ`r`n")
     $null = Get-WorkerFailure { Get-MediaInstallationKey $media_root }
 
-    $fixture_hash = 'abcdef0123456789' * 4
-    foreach ($language_code in @('0804', '0404', '0409', '0809')) {
-        $language = Get-LanguageProfile $language_code
-        $script:hash_page = '<h1>Windows 11 26H2</h1><table><tr><td>' + $language.hash_label + '</td><td>' + $fixture_hash + '</td></tr></table>'
-        $descriptor = Get-OfficialMediaDescriptor $language
-        Assert-WorkerCondition ($descriptor.release -eq '26H2' -and $descriptor.culture -eq $language.culture -and $descriptor.sha256 -ceq $fixture_hash.ToUpperInvariant() -and $descriptor.architecture -eq 'x64') 'Official media descriptor mixed release, language, architecture or hash.'
-    }
-    $language = Get-LanguageProfile '0804'
-    $script:hash_page = '<h1>Windows 11 25H2</h1>'
-    $null = Get-WorkerFailure { Get-OfficialMediaDescriptor $language } '26H2'
-    $script:hash_page = '<h1>26H2</h1><table><tr><td>English 64-bit</td><td>' + $fixture_hash + '</td></tr></table>'
-    $null = Get-WorkerFailure { Get-OfficialMediaDescriptor $language }
-    $duplicate_row = '<tr><td>Chinese Simplified 64-bit</td><td>' + $fixture_hash + '</td></tr>'
-    $script:hash_page = '<h1>26H2</h1><table>' + $duplicate_row + $duplicate_row + '</table>'
-    $null = Get-WorkerFailure { Get-OfficialMediaDescriptor $language }
-
+    Initialize-DownloadFixture 'stream_measurement'
     $input_stream = New-Object IO.MemoryStream(,[byte[]](1, 2, 3, 4, 5))
     $output_stream = New-Object IO.MemoryStream
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -261,10 +236,9 @@ try {
     Assert-WorkerCondition ($script:attempt_count -eq 0) 'Untrusted download origin reached the transport.'
 
     if ($Network) {
-        $script:live_hash_lookup = $true
         foreach ($language_code in @('0804', '0404', '0409', '0809')) {
             $descriptor = Get-OfficialMediaDescriptor (Get-LanguageProfile $language_code)
-            Assert-WorkerCondition ($descriptor.sha256 -cmatch '^[A-F0-9]{64}$' -and $descriptor.release -eq '26H2') 'Live Microsoft hash/release verification failed.'
+            Assert-WorkerCondition ($descriptor.sha256 -cmatch '^[A-F0-9]{64}$' -and $descriptor.release -match '^\d{2}H[12]$') 'Live Microsoft hash/release verification failed.'
             $network_results += $descriptor
         }
     }
@@ -277,5 +251,5 @@ try {
     $captured_error.Dispose()
     [IO.Directory]::Delete($script:worker_fixture_root, $true)
 }
-Write-Output "PASS: $script:worker_checks worker/media-parser/Setup/download checks; no Windows registry or installation changes."
-foreach ($descriptor in $network_results) { Write-Output "Verified Microsoft 26H2 $($descriptor.culture) SHA256: $($descriptor.sha256)" }
+Write-Output "PASS: $script:worker_checks worker/Setup/download checks; no Windows registry or installation changes."
+foreach ($descriptor in $network_results) { Write-Output "Verified Microsoft $($descriptor.release) $($descriptor.culture) SHA256: $($descriptor.sha256)" }

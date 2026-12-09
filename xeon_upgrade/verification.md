@@ -1,8 +1,61 @@
 # Verification records
 
-## 2026-12-09 — source version 0.2.0 (Asia/Taipei)
+## 2026-12-10 — source version 0.3.0 (Asia/Taipei)
 
-This section records the current source update. The published fork executable remains `xeon-v0.1.1` with its original Xeon-only restriction; no 0.2.0 GitHub Release was published by this work. The source target is Windows 11 26H2 Pro for Workstations, and the emitted verification PE is compiler evidence rather than a published installer.
+This checkpoint covers dynamic official release selection, the single-x64 resolver, measured progress and the custom diagnostics UI. Starting commit: `8710eaad59bc990c43bce7d557d740d7a64d94fc`. It does not publish an executable; the existing GitHub Release remains `xeon-v0.1.1`.
+
+### Captured sources and environment
+
+| Input | Current observation |
+| --- | --- |
+| Upstream main | `builtbybel/Flyoobe` `3ea0acf3d2c9cb08acf3690eaa4e643b384b8fef`, still already included; no new merge |
+| Preserved Fido master | `266084e3765ab8bf96767bd55c51b0ee70934551`, source SHA256 `89A26B4A8BE2721E610BA3F563EC44024E6CF7975938EE5B61D624D2BFBF4643`; no vendor edits |
+| Official x64 page | [Microsoft Windows 11 download](https://www.microsoft.com/en-us/software-download/windows11); live capture reported `26H2`, x64 product `3813`, four supported language hashes |
+| Source of the API contract | The same Microsoft page’s `product-edition` selector and `endpoint-svc`, plus its linked Microsoft `sdsbase` client script; a future run captures its own release/product/hash evidence |
+| Live resolver | One corrected zh-CN run completed the five ordinary official session/SKU/link requests and returned `software.download.prss.microsoft.com/dbazure/Windows11_Client_x64_zh-cn_26300_9457.iso`; signed query omitted, ISO not downloaded |
+| Successful resolver page SHA256 | `2F452CE48A35840E7C8921E0335712700939B4CAAE4EB8ACCF8F096F61B01DBF` |
+| Successful resolver language SHA256 | `B795B52D598BF8FDEA5975844731F4A50C5713876CEFC513884354272B023AF0` |
+| Existing validation runtime | Linux PowerShell `7.7.0`, Roslyn `5.9.0.0`, PSScriptAnalyzer `1.25.0`; no SDK/runtime installation |
+| Official compiler references | `Microsoft.NETFramework.ReferenceAssemblies.net48` `1.0.3`, 235 managed references including facades; package SHA256 `8a7e348538e7eb91351696911689f49e3d4f63f8bab517432bbe159b8b1104a2`, SHA512 checked against the official NuGet catalog |
+
+The initial bounded live attempt reached Microsoft’s session script but our first parser rejected repeated references to an identical server-issued token. That concrete parser defect was corrected: repeated identical values are accepted, conflicting values still fail. Regression fixtures cover both outcomes. No proxy rotation, synthetic fingerprint, JavaScript evaluation or retries after a service refusal were introduced.
+
+The user’s screenshot proves the older resolver returned exit 3 at `resolve_media`. It does not contain the resolver’s original output, so it cannot establish a specific HTTP or Sentinel cause. Source inspection confirmed that the old Fido path used exit 3 for several failures and requested ARM information before final x64 filtering. The new path preserves all official API errors and queries only the captured x64 product.
+
+### Executed checks
+
+The final integration run passed **520 offline assertions**, plus **four live language checks** in the source verifier. Fixture checks use actual project functions with confined process/registry/network boundaries; they do not install Windows.
+
+| Check | Current result |
+| --- | --- |
+| `verify_hardware_policy.ps1` | 58 passed; synthetic hardware/language/preferences and generated-probe compilation |
+| `verify_worker.ps1` | 61 passed; target-policy, Setup arguments, stream bounds/retries and original failures |
+| `verify_state.ps1` | 58 passed; journal/read-back/rollback fault injection |
+| `verify_process.ps1` | 31 passed; pre-action durability, actual exit ownership, polling, disposal and forbidden installer timeout |
+| `verify_media.ps1` | 41 passed; dynamic captured descriptor and actual offline version parsing |
+| `verify_post_upgrade.ps1` | 33 passed; schema2 target/revision validation and schema1 recovery-only behavior |
+| `verify_media_source.ps1` | 105 passed; same-page metadata, illustrative future release, session/SKU/x64 selection, refusals, transport/cleanup and redaction |
+| `verify_media_source.ps1 -Network` | 109 passed; the same 105 fixtures plus one live official page response validating four language mappings |
+| `verify_progress.ps1` | 70 passed; resumed-speed/fractional-ETA math, unknown/native progress, persistence failures, known SHA256, source inputs and downgrade decisions |
+| `verify_gui.ps1 -ProtocolOnly -AssemblyPath <validation PE>` | 63 passed; dynamic result/progress/source contracts, bounded capture, aggregate native errors, sanitized complete exports and explicit preview limits |
+| Authored PowerShell static analysis | Zero Warning/Error findings with default PSScriptAnalyzer rules plus `PSUseCompatibleSyntax` targeting 5.1 |
+| C# semantic compilation | Roslyn 5.9, 235 official net48 references, nullable enabled, warning level 9999, warnings as errors, x64 Release optimization and deterministic emission: zero diagnostics |
+| Validation PE/resource check | 10 resources match current source bytes; 7 authored runtime PS resources retain BOM; Amd64/WindowsGui, exact native manifest, no CodeView/embedded portable PDB |
+| Source integrity | `git diff --check` passed; preserved Fido bytes match the recorded source hash |
+
+The compiler API check used the restored local `check_net48.ps1` and `verify_embedded_resources.ps1` helpers. The project’s supported native build remains `dotnet build xeon_upgrade/xeon_upgrade.csproj -c Release --nologo`; this session did not substitute compiler emission for a completed MSBuild run. Tests ran with the existing PowerShell 7.7 executable, not an assumed Windows PowerShell 5.1 runtime.
+
+Progress measurements are throttled to 500 ms; transitions publish immediately. Progress snapshots are limited to 1 MiB, terminal results to 16 MiB / 262144 graph items, the diagnostic preview to 128 Ki characters and full clipboard copy to 1 Mi characters. Larger diagnostics remain streamed exports with explicit preview/copy limits; unbroken tokens above 64 Ki characters are wholly redacted with an explicit marker. Original private logs remain available. The theme toggle shares one palette across the main and diagnostics windows; it is not a persisted preference.
+
+### Target-execution limits
+
+Windows GUI rendering, actual clipboard/UAC/shell launching, Windows PowerShell 5.1 native execution, complete MSBuild/SDK-generated metadata, native CPU/power probing, a full ISO download/hash/signature match, DISM mounting, Windows Setup, reboot and account preservation are **unexecuted in this session**. Native percent parsing uses fixtures of the emitted text format; it is not a measured Windows DISM run. No VM or OS-installation test was performed. The validation PE is compiler/resource evidence, not a release binary.
+
+Source choices are immutable per run after discovery. A future Microsoft website or API change can still require a parser update; a failure must remain attributable and cannot silently select stale media. Manual official URLs/local ISOs still require the current official hash page. Existing Windows/release results below are historical and are not evidence for this update.
+
+## Historical checkpoint — 2026-12-09, source version 0.2.0 (Asia/Taipei)
+
+This historical section records the 0.2.0 source update. The published fork executable remains `xeon-v0.1.1` with its original Xeon-only restriction; no 0.2.0 GitHub Release was published by this work. The source target is Windows 11 26H2 Pro for Workstations, and the emitted verification PE is compiler evidence rather than a published installer.
 
 ### Source and environment identity
 

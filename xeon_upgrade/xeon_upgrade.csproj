@@ -9,7 +9,7 @@
     <WarningLevel>9999</WarningLevel>
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>flyoobe_upgrade</AssemblyName>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <DebugType>none</DebugType>
     <Deterministic>true</Deterministic>
@@ -20,6 +20,7 @@
     <EmbeddedResource Include="upgrade_diagnostics.ps1" LogicalName="upgrade_diagnostics.ps1" />
     <EmbeddedResource Include="hardware_policy.ps1" LogicalName="hardware_policy.ps1" />
     <EmbeddedResource Include="system_settings.ps1" LogicalName="system_settings.ps1" />
+    <EmbeddedResource Include="media_source.ps1" LogicalName="media_source.ps1" />
     <EmbeddedResource Include="media_inspection.ps1" LogicalName="media_inspection.ps1" />
     <EmbeddedResource Include="post_upgrade.ps1" LogicalName="post_upgrade.ps1" />
     <EmbeddedResource Include="vendor/Fido.ps1" LogicalName="Fido.ps1" />
