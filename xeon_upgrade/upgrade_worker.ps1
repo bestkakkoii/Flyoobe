@@ -1,6 +1,6 @@
 ﻿# Windows PowerShell 5.1. The worker owns the machine-wide upgrade lock.
 param([switch]$LibraryOnly, [switch]$CheckOnly, [switch]$ResolveOnly, [string]$RunDirectory = '', [string]$TargetUserSid = '', [string]$MediaInputFile = '',
-    [ValidateSet('workstation', 'keep')][string]$EditionChoice = 'workstation', [string]$DisplayLanguage = '')
+    [ValidateSet('workstation', 'keep')][string]$EditionChoice = 'workstation', [string]$DisplayLanguage = '', [string]$OptimizationIds = 'default', [switch]$AcceptUnsupported)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
@@ -25,8 +25,8 @@ function Assert-Target($Hardware, $Language, [string]$Edition, [long]$FreeBytes,
     $null = Assert-HardwareProfile -Hardware $Hardware
     $null = Get-LanguageProfile -InstallLanguage $Language
     $target_edition = Get-TargetEdition $Edition $EditionChoice
-    if ($FreeBytes -lt 45GB) { throw [InvalidOperationException]::new('系统盘需要至少 45 GiB 可用空间。请释放空间后重试。') }
-    if ($Build -lt 19041) { throw [InvalidOperationException]::new('需要 Windows 10 2004 或更新版本。') }
+    if ($FreeBytes -lt 45GB) { throw (Add-FailureCode ([InvalidOperationException]::new('系统盘需要至少 45 GiB 可用空间。请释放空间后重试。')) 'upgrade.system.disk_space') }
+    if ($Build -lt 19041) { throw (Add-FailureCode ([InvalidOperationException]::new('需要 Windows 10 2004 或更新版本。')) 'upgrade.system.build_too_old') }
     return [pscustomobject]@{ status = 'eligible_for_scan'; target_policy = 'latest_official_x64'; target_edition = $target_edition }
 }
 
@@ -139,7 +139,7 @@ function Get-TargetDisposition($Image, [string]$CurrentVersion, [string]$Current
         $current.Major -eq $target.Major -and $current.Minor -eq $target.Minor -and $current.Build -eq $target.Build -and $current.Revision -ge $target.Revision) {
         return 'already_current'
     }
-    if ($target -lt $current) { throw [InvalidOperationException]::new("当前系统 $current 比已验证的官方媒体 $target 更新，已停止以避免降级。") }
+    if ($target -lt $current) { throw (Add-FailureCode ([InvalidOperationException]::new("当前系统 $current 比已验证的官方媒体 $target 更新，已停止以避免降级。")) 'upgrade.system.newer_than_target') }
     return 'upgrade'
 }
 
@@ -241,6 +241,30 @@ function Get-SetupArgument([switch]$Scan, [switch]$Bypass, [int]$ImageIndex = 0,
     return $arguments
 }
 
+function Get-SetupFailureCode([uint32]$Code) {
+    switch ([long]$Code) {
+        0xC1900208L { return 'upgrade.setup.program_blocked' }
+        0xC1900204L { return 'upgrade.setup.cannot_keep_programs' }
+        0xC190020EL { return 'upgrade.system.disk_space' }
+        default { return 'upgrade.setup.failed' }
+    }
+}
+
+# Setup writes the names of blocking programs to CompatData files in its Panther folder.
+function Get-BlockingProgram([string]$Directory) {
+    $names = @()
+    foreach ($file in @(Get-ChildItem -LiteralPath $Directory -Filter 'CompatData*.xml' -File -Recurse -ErrorAction Ignore)) {
+        $document = New-Object Xml.XmlDocument
+        $document.XmlResolver = $null
+        try { $document.Load($file.FullName) } catch { Add-CleanupError $_ 'read_compat_data'; continue }
+        foreach ($info in $document.SelectNodes("//*[local-name()='CompatibilityInfo'][@BlockingType='Hard']")) {
+            $name = $info.ParentNode.GetAttribute('Name')
+            if ($name -and $names -notcontains $name) { $names += $name }
+        }
+    }
+    return $names
+}
+
 function Get-SetupFailureMessage([uint32]$Code) {
     switch ([long]$Code) {
         0xC1900208L { return '应用或驱动阻挡升级，请查看相容性诊断。' }
@@ -297,11 +321,11 @@ function New-PrivateRunDirectory {
 
 function New-SetupHook {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
-    param([string]$UserSid, $Image, [string]$DisplayCulture)
+    param([string]$UserSid, $Image, [string]$DisplayCulture, [string[]]$Optimizations)
     if (!$PSCmdlet.ShouldProcess($script:run_directory, 'Prepare completion and rollback hooks')) { throw [OperationCanceledException]::new('Setup hook creation was not requested.') }
-    $config = [pscustomobject]@{ schema_version = 3; run_id = $script:run_state.run_id; target_release = $Image.release; target_edition = $Image.edition; target_version = $Image.version; target_culture = $Image.culture; display_culture = $DisplayCulture; target_user_sid = $UserSid }
+    $config = [pscustomobject]@{ schema_version = 3; run_id = $script:run_state.run_id; target_release = $Image.release; target_edition = $Image.edition; target_version = $Image.version; target_culture = $Image.culture; display_culture = $DisplayCulture; optimizations = @($Optimizations | Where-Object { $_ }); target_user_sid = $UserSid }
     $null = Write-AtomicJson (Join-Path $script:run_directory 'upgrade_config.json') $config
-    foreach ($name in @('post_upgrade.ps1', 'upgrade_diagnostics.ps1', 'hardware_policy.ps1', 'system_settings.ps1', 'languages.csv')) {
+    foreach ($name in @('post_upgrade.ps1', 'upgrade_diagnostics.ps1', 'hardware_policy.ps1', 'system_settings.ps1', 'languages.csv', 'optimizations.csv', 'error_codes.csv')) {
         $source = Join-Path $PSScriptRoot $name; $target = Join-Path $script:run_directory $name
         if ([IO.Path]::GetFullPath($source) -ine [IO.Path]::GetFullPath($target)) { Copy-Item -LiteralPath $source -Destination $target -ErrorAction Stop }
     }
@@ -330,7 +354,7 @@ function Enable-CompatibilitySetting {
     return [pscustomobject]@{ status = 'applied'; method = 'upstream_product_server'; official_hardware_support = $false }
 }
 
-function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [string]$InputFile, [string]$EditionSelection = 'workstation', [string]$DisplayCulture = '') {
+function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [string]$InputFile, [string]$EditionSelection = 'workstation', [string]$DisplayCulture = '', $Optimizations = $null, [bool]$UnsupportedAccepted = $true) {
     $mounted = $null; $handoff = $false; $keep_settings = $false
     $iso = Join-Path $script:run_directory 'windows11_official_x64.iso'
     Open-RegistryJournal (Join-Path $script:run_directory 'registry_backup.json')
@@ -348,9 +372,9 @@ function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [str
             $display = Get-DisplayLanguagePlan $language.culture $DisplayCulture $target.target_edition
             $current_release = ''
             if ($null -ne $cv.PSObject.Properties['DisplayVersion']) { $current_release = [string]$cv.DisplayVersion }
-            if (@(Get-Process -ErrorAction Stop | Where-Object { $_.ProcessName -in @('setup', 'setupprep', 'setuphost') }).Count -gt 0) { throw [InvalidOperationException]::new('Windows 安装程序已在运行。') }
+            if (@(Get-Process -ErrorAction Stop | Where-Object { $_.ProcessName -in @('setup', 'setupprep', 'setuphost') }).Count -gt 0) { throw (Add-FailureCode ([InvalidOperationException]::new('Windows 安装程序已在运行。')) 'upgrade.system.setup_running') }
             if ((Test-Path 'HKLM:/SOFTWARE/Microsoft/Windows/CurrentVersion/Component Based Servicing/RebootPending' -ErrorAction Stop) -or
-                (Test-Path 'HKLM:/SOFTWARE/Microsoft/Windows/CurrentVersion/WindowsUpdate/Auto Update/RebootRequired' -ErrorAction Stop)) { throw [InvalidOperationException]::new('系统有待完成的更新，请先重新启动后再运行。') }
+                (Test-Path 'HKLM:/SOFTWARE/Microsoft/Windows/CurrentVersion/WindowsUpdate/Auto Update/RebootRequired' -ErrorAction Stop)) { throw (Add-FailureCode ([InvalidOperationException]::new('系统有待完成的更新，请先重新启动后再运行。')) 'upgrade.system.restart_pending') }
             $identity = New-Object Security.Principal.SecurityIdentifier($UserSid)
             if ($identity.Value -notmatch '^S-1-(?:5-21|12-1)-[0-9]+-[0-9]+-[0-9]+-[0-9]+$' -or !(Test-Path -LiteralPath ('HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/ProfileList/' + $UserSid) -ErrorAction Stop)) { throw [InvalidOperationException]::new('无法确认原始使用者的配置文件。') }
             return [pscustomobject]@{ current_version = "10.0.$($cv.CurrentBuildNumber).$($cv.UBR)"; current_edition = $cv.EditionID; current_release = $current_release; language = $language; target_edition = $target.target_edition; display = $display }
@@ -376,7 +400,7 @@ function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [str
         }
         $null = Invoke-UpgradeStep 'verify_hash' '正在核对微软官方 SHA256…' {
             $actual = Get-RecordedFileHash $iso
-            if ($actual -cne $descriptor.sha256) { throw [Security.SecurityException]::new("ISO SHA256 不匹配：预期 $($descriptor.sha256)，实际 $actual。") }
+            if ($actual -cne $descriptor.sha256) { throw (Add-FailureCode ([Security.SecurityException]::new("ISO SHA256 不匹配：预期 $($descriptor.sha256)，实际 $actual。")) 'upgrade.media.hash_mismatch') }
             return [pscustomobject]@{ status = 'verified'; sha256 = $actual }
         }
         $mounted = Invoke-UpgradeStep 'mount_iso' '正在挂载并检查官方安装文件…' { Mount-DiskImage -ImagePath $iso -PassThru -ErrorAction Stop }
@@ -393,9 +417,9 @@ function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [str
             return [pscustomobject]@{ root = $root; image = $image; key = Get-MediaInstallationKey $root $preflight.target_edition }
         }
         $disposition = Get-TargetDisposition $media_info.image $preflight.current_version $preflight.current_edition $preflight.current_release
-        $null = New-SetupHook $UserSid $media_info.image $preflight.display.display_culture
+        $null = New-SetupHook $UserSid $media_info.image $preflight.display.display_culture $Optimizations
         if ($disposition -eq 'already_current') {
-            $null = Invoke-UpgradeStep 'apply_current_settings' '已确认系统符合本次官方目标，正在套用可还原设置…' { Invoke-DefaultOptimization $script:run_state.hardware $UserSid }
+            $null = Invoke-UpgradeStep 'apply_current_settings' '已确认系统符合本次官方目标，正在套用可还原设置…' { Invoke-DefaultOptimization $script:run_state.hardware $UserSid $preflight.target_edition $Optimizations }
             $keep_settings = $true
             $script:run_state.status = 'already_current'; $script:run_state.message = "当前已符合 Windows 11 $($descriptor.release)；设置已处理，无需重新安装。"
             return
@@ -406,6 +430,7 @@ function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [str
         }
         Copy-SetupDiagnostic 'native_scan'
         if ($scan.exit_code -eq 0xC1900200L) {
+            if (!$UnsupportedAccepted) { throw (Add-FailureCode ([InvalidOperationException]::new('Setup reports unmet Microsoft requirements; start again with -AcceptUnsupported after the user confirmed.')) 'upgrade.setup.confirm_requirements') }
             $null = Invoke-UpgradeStep 'compatibility_settings' '标准检查遇到系统需求限制，正在尝试可还原的兼容路径…' { Enable-CompatibilitySetting }
             $bypass = $true; $setup = Join-Path $media_info.root 'sources/setupprep.exe'
             $scan = Invoke-UpgradeStep 'compatibility_rescan' '正在重新检查兼容条件；应用、驱动及迁移阻挡仍会停止升级…' {
@@ -413,11 +438,14 @@ function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [str
             }
             Copy-SetupDiagnostic 'compatibility_scan'
         }
-        if ($scan.exit_code -ne 0xC1900210L) { throw [InvalidOperationException]::new((Get-SetupFailureMessage $scan.exit_code) + ' ' + $scan.exit_hex) }
+        if ($scan.exit_code -ne 0xC1900210L) {
+            if ($scan.exit_code -eq 0xC1900208L) { $script:run_state.detail = [pscustomobject]@{ programs = @(Get-BlockingProgram (Join-Path $script:run_directory 'setup_logs')) } }
+            throw (Add-FailureCode ([InvalidOperationException]::new((Get-SetupFailureMessage $scan.exit_code) + ' ' + $scan.exit_hex)) (Get-SetupFailureCode $scan.exit_code))
+        }
         $install = Invoke-UpgradeStep 'install' '正在保留文件、应用及账户升级；Windows 将自动重新启动…' {
             Invoke-RecordedProcess 'install' $setup (Get-SetupArgument -Bypass:$bypass -ImageIndex $media_info.image.image_index -ProductKey $media_info.key -DiagnosticPath $script:run_directory)
         }
-        if ($install.exit_code -notin @(0, 3010, 1641)) { throw [InvalidOperationException]::new((Get-SetupFailureMessage $install.exit_code) + ' ' + $install.exit_hex) }
+        if ($install.exit_code -notin @(0, 3010, 1641)) { throw (Add-FailureCode ([InvalidOperationException]::new((Get-SetupFailureMessage $install.exit_code) + ' ' + $install.exit_hex)) (Get-SetupFailureCode $install.exit_code)) }
         $handoff = $true
         $script:run_state.status = 'setup_handoff'; $script:run_state.message = '安装程序已接手；重启后的实际版本和设置结果记录在 post_upgrade_result.json。'
         if ($install.exit_code -eq 3010) {
@@ -459,12 +487,17 @@ if (!$LibraryOnly) {
         $guard = New-Object Threading.Mutex($false, 'Global\onestep_upgrade_worker')
         try { $acquired = $guard.WaitOne(0) }
         catch [Threading.AbandonedMutexException] { $acquired = $true; Add-CleanupError $_ 'abandoned_worker_mutex' }
-        if (!$acquired) { throw [InvalidOperationException]::new('已有另一个升级或恢复任务正在运行。') }
-        Invoke-Upgrade -Check:$CheckOnly -Resolve:$ResolveOnly -UserSid $TargetUserSid -InputFile $MediaInputFile -EditionSelection $EditionChoice -DisplayCulture $DisplayLanguage
+        if (!$acquired) { throw (Add-FailureCode ([InvalidOperationException]::new('已有另一个升级或恢复任务正在运行。')) 'upgrade.task.already_running') }
+        # An empty selection stays an empty array: $null would mean the default list.
+        [string[]]$selected = @(if ($OptimizationIds -eq 'default') { Get-DefaultOptimizationId } else { $OptimizationIds -split ',' | Where-Object { $_ } })
+        Assert-OptimizationId $selected
+        Invoke-Upgrade -Check:$CheckOnly -Resolve:$ResolveOnly -UserSid $TargetUserSid -InputFile $MediaInputFile -EditionSelection $EditionChoice -DisplayCulture $DisplayLanguage -Optimizations $selected -UnsupportedAccepted $AcceptUnsupported.IsPresent
+        $script:run_state.ok = $true
         $exit_code = 0
     } catch {
         if ($initialized -and $script:run_state.status -ne 'failed') { Write-RunFailure $_ }
         else { [Console]::Error.WriteLine((Protect-DiagnosticText $_.Exception.ToString())) }
+        if ($initialized -and $script:run_state.code) { $exit_code = Get-ClassExitCode (Get-FailureEntry $script:run_state.code).class }
     } finally {
         if ($null -ne $guard) {
             try { if ($acquired) { $guard.ReleaseMutex() }; $guard.Dispose() }

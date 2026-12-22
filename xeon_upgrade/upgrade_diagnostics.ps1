@@ -8,6 +8,53 @@ function Protect-DiagnosticText([string]$Text) {
     return [regex]::Replace($text_value, '(?i)\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}\b', '[product-key-redacted]')
 }
 
+# The code travels in Exception.Data, so exception types, messages and identities stay as they are.
+function Add-FailureCode([Exception]$Exception, [string]$Code) {
+    $Exception.Data['failure_code'] = $Code
+    return $Exception
+}
+
+function Get-FailureCode($Record, [string]$Stage) {
+    $cause = $Record.Exception
+    while ($null -ne $cause) {
+        if ($cause.Data.Contains('failure_code')) { return [string]$cause.Data['failure_code'] }
+        if ($cause.Data.Contains('media_source_restriction') -and $cause.Data['media_source_restriction']) { return 'upgrade.media.service_refused' }
+        if ($cause -is [Net.WebException]) {
+            if ($null -ne $cause.Response -and [int]$cause.Response.StatusCode -in @(403, 429)) { return 'upgrade.media.service_refused' }
+            return 'upgrade.media.network'
+        }
+        switch -Regex ($cause.Message) {
+            '^hardware\.architecture' { return 'upgrade.hardware.architecture' }
+            '^hardware\.(sse42|popcnt): the CPU' { return 'upgrade.hardware.cpu_instructions' }
+            '^hardware\.memory' { return 'upgrade.hardware.memory' }
+            '^hardware\.processors' { return 'upgrade.hardware.processors' }
+            '^hardware\.' { return 'upgrade.hardware.probe_failed' }
+            '^edition\.source' { return 'upgrade.system.edition_unsupported' }
+            '^language\.single_language_edition' { return 'upgrade.language.single_language_edition' }
+            '^language\.' { return 'upgrade.system.language_unsupported' }
+        }
+        $cause = $cause.InnerException
+    }
+    if ($Record.Exception -is [IO.EndOfStreamException] -or $Record.Exception -is [TimeoutException]) { return 'upgrade.media.network' }
+    switch ($Stage) {
+        'resolve_catalog' { return 'upgrade.media.page_changed' }
+        'resolve_media' { return 'upgrade.media.page_changed' }
+        'verify_hash' { return 'upgrade.media.hash_mismatch' }
+        'inspect_image' { return 'upgrade.media.invalid_image' }
+    }
+    return 'upgrade.internal.unexpected'
+}
+
+function Get-FailureEntry([string]$Code) {
+    $entry = @(Import-Csv -LiteralPath (Join-Path $PSScriptRoot 'error_codes.csv') -Encoding UTF8 | Where-Object { $_.code -ceq $Code })
+    if ($entry.Count -ne 1) { throw [InvalidOperationException]::new("Failure code $Code is not registered.") }
+    return $entry[0]
+}
+
+function Get-ClassExitCode([string]$Class) {
+    return @{ internal = 1; usage = 2; refused = 3; not_found = 4; confirm = 5; unavailable = 6 }[$Class]
+}
+
 function ConvertTo-ExceptionContext([Exception]$Exception) {
     $context = [ordered]@{}
     foreach ($key in $Exception.Data.Keys) {
@@ -72,6 +119,7 @@ function Initialize-RunState([string]$Directory, [string]$Operation, [string]$Re
     $script:progress_write_failed = $false
     $script:run_state = [pscustomobject][ordered]@{
         schema_version = 1; run_id = [IO.Path]::GetFileName($Directory.TrimEnd('\', '/'))
+        ok = $null; trace_id = ([IO.Path]::GetFileName($Directory.TrimEnd('\', '/')) -split '_')[-1]; code = $null; kind = $null; cause = @(); detail = $null; data = $null
         operation = $Operation; status = 'running'; stage = 'initialize'; message = '正在准备升级任务。'
         started_utc = [DateTime]::UtcNow.ToString('o'); updated_utc = [DateTime]::UtcNow.ToString('o')
         primary_error = $null; cleanup_errors = @(); diagnostic_errors = @(); steps = @(); processes = @()
@@ -219,6 +267,12 @@ function Invoke-UpgradeStep([string]$Name, [string]$Message, [scriptblock]$Actio
 function Write-RunFailure($Record) {
     if ($null -eq $script:primary_error_record) { $script:primary_error_record = $Record }
     $script:run_state.status = 'failed'
+    $script:run_state.ok = $false
+    $entry = Get-FailureEntry (Get-FailureCode $script:primary_error_record $script:run_state.stage)
+    $script:run_state.code = $entry.code; $script:run_state.kind = $entry.kind
+    $root = $script:primary_error_record.Exception
+    while ($null -ne $root.InnerException) { $root = $root.InnerException }
+    $script:run_state.cause = @([pscustomobject]@{ layer = 'worker'; code = $entry.code; op = $script:run_state.stage; detail = [pscustomobject]@{ text = Protect-DiagnosticText $root.Message; hresult = ('0x{0:X8}' -f ($root.HResult -band 0xffffffffL)) } })
     $script:run_state.primary_error = ConvertTo-ErrorDetail $script:primary_error_record $script:run_state.stage
     $script:run_state.message = $script:run_state.primary_error.message
     Write-RunState

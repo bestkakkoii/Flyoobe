@@ -1,0 +1,30 @@
+code,class,kind,meaning
+upgrade.hardware.architecture,refused,negative,Windows or the processor is not native x64
+upgrade.hardware.cpu_instructions,refused,negative,The processor lacks SSE4.2 or POPCNT
+upgrade.hardware.memory,refused,negative,Less than 4 GiB of installed memory
+upgrade.hardware.processors,refused,negative,Fewer than two cores
+upgrade.hardware.probe_failed,internal,fault,A hardware probe gave no usable answer
+upgrade.system.build_too_old,refused,negative,Windows 10 older than build 19041
+upgrade.system.edition_unsupported,refused,negative,The installed edition has no program-keeping route here
+upgrade.system.language_unsupported,refused,negative,The base language has no Windows 11 media
+upgrade.system.disk_space,refused,negative,Too little free space on the system drive
+upgrade.system.restart_pending,refused,negative,Windows waits for a restart
+upgrade.system.setup_running,refused,negative,Windows Setup is already running
+upgrade.system.on_battery,refused,negative,A computer with a battery runs without mains power
+upgrade.system.newer_than_target,refused,negative,The installed build is newer than the official media
+upgrade.system.not_windows_11,refused,negative,The optimisation page needs Windows 11
+upgrade.language.single_language_edition,refused,negative,A Single Language edition cannot add a display language
+upgrade.language.install_failed,unavailable,fault,Windows did not add the chosen display language
+upgrade.media.service_refused,unavailable,negative,Microsoft's service refused the automatic download link
+upgrade.media.network,unavailable,negative,The connection to Microsoft failed or broke off
+upgrade.media.page_changed,internal,fault,Microsoft's page or service no longer matches the known form
+upgrade.media.hash_mismatch,refused,negative,The file does not carry Microsoft's published SHA-256
+upgrade.media.invalid_image,refused,fault,The image does not hold the expected release edition or language
+upgrade.setup.confirm_requirements,confirm,negative,Setup reports unmet Microsoft requirements and nobody confirmed that yet
+upgrade.setup.program_blocked,refused,negative,A program or driver blocks the upgrade
+upgrade.setup.cannot_keep_programs,refused,negative,Setup cannot keep the installed programs
+upgrade.setup.failed,internal,fault,Setup ended with another code
+upgrade.setup.rolled_back,internal,fault,Setup returned to the previous Windows
+upgrade.settings.restore_conflict,refused,negative,A setting changed after this tool wrote it and was left alone
+upgrade.task.already_running,refused,negative,Another upgrade or restore task is running
+upgrade.internal.unexpected,internal,fault,A failure without a more exact code

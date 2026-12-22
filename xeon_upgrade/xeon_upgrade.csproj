@@ -21,6 +21,8 @@
     <EmbeddedResource Include="upgrade_worker.ps1" LogicalName="upgrade_worker.ps1" />
     <EmbeddedResource Include="upgrade_diagnostics.ps1" LogicalName="upgrade_diagnostics.ps1" />
     <EmbeddedResource Include="languages.csv" LogicalName="languages.csv" />
+    <EmbeddedResource Include="optimizations.csv" LogicalName="optimizations.csv" />
+    <EmbeddedResource Include="error_codes.csv" LogicalName="error_codes.csv" />
     <EmbeddedResource Include="hardware_policy.ps1" LogicalName="hardware_policy.ps1" />
     <EmbeddedResource Include="system_settings.ps1" LogicalName="system_settings.ps1" />
     <EmbeddedResource Include="media_source.ps1" LogicalName="media_source.ps1" />

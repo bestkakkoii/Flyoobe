@@ -17,7 +17,7 @@ function Assert-PostFailure([scriptblock]$Action, [string]$Message, [string]$Exp
 $run_id = 'onestep_upgrade_' + [Guid]::NewGuid().ToString('N')
 $config = [pscustomobject]@{
     schema_version = 3; run_id = $run_id; target_release = '25H2'; target_edition = 'ProfessionalWorkstation'
-    target_version = '10.0.26200.1000'; target_culture = 'zh-TW'; display_culture = 'ja-JP'; target_user_sid = 'S-1-5-21-10-20-30-1001'
+    target_version = '10.0.26200.1000'; target_culture = 'zh-TW'; display_culture = 'ja-JP'; optimizations = @('suggestions'); target_user_sid = 'S-1-5-21-10-20-30-1001'
 }
 $validated = Assert-PostUpgradeConfiguration $config $run_id
 Assert-PostCondition ($validated.target_version -eq '10.0.26200.1000' -and $validated.target_release -eq '25H2') 'The captured target was not retained'
@@ -48,7 +48,7 @@ Assert-PostFailure { Get-InstalledTarget $config $missing_revision } 'A missing 
 foreach ($case in @(
     @('target_release', 'latest'), @('target_edition', 'Enterprise'), @('target_version', '10.0.26200'),
     @('target_version', '10.0.19045.1000'), @('target_version', '10.0.2147483648.1'),
-    @('target_culture', ''), @('target_user_sid', 'S-1-5-18'), @('display_culture', ''), @('schema_version', 4), @('schema_version', '3')
+    @('target_culture', ''), @('target_user_sid', 'S-1-5-18'), @('display_culture', ''), @('optimizations', @('disable_defender')), @('schema_version', 4), @('schema_version', '3')
 )) {
     $invalid = $config.PSObject.Copy(); $invalid.($case[0]) = $case[1]
     Assert-PostFailure { Assert-PostUpgradeConfiguration $invalid $run_id } ("Hook configuration accepted invalid $($case[0])")

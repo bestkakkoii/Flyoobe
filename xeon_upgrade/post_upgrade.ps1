@@ -30,6 +30,8 @@ function Assert-PostUpgradeConfiguration($Configuration, [string]$ExpectedRunId)
             throw [IO.InvalidDataException]::new("The hook configuration has no valid '$name' field.")
         }
     }
+    if ($null -eq $Configuration.PSObject.Properties['optimizations']) { throw [IO.InvalidDataException]::new("The hook configuration has no 'optimizations' field.") }
+    Assert-OptimizationId $Configuration.optimizations
     $version = $null
     if ($Configuration.target_release -cnotmatch '^[0-9]{2}H[12]\z' -or
         $Configuration.target_version -notmatch '^10\.0\.[1-9][0-9]*\.[0-9]+\z' -or
@@ -101,7 +103,7 @@ function Invoke-PostUpgrade($Configuration, [switch]$UndoUpgrade, [switch]$UndoS
     $null = Restore-RegistryJournal -Group 'compatibility'
     if ($script:run_state.cleanup_errors.Count -gt 0) { throw [InvalidOperationException]::new('升级完成，但兼容设置未完全恢复；已停止后续调整。') }
     $script:run_state.hardware = Invoke-UpgradeStep 'post_upgrade_hardware' '正在依据当前硬件准备系统设置…' { Get-HardwareProfile }
-    $null = Invoke-UpgradeStep 'apply_default_settings' '正在套用可还原的一般使用设置…' { Invoke-DefaultOptimization $script:run_state.hardware $Configuration.target_user_sid }
+    $null = Invoke-UpgradeStep 'apply_default_settings' '正在套用可还原的一般使用设置…' { Invoke-DefaultOptimization $script:run_state.hardware $Configuration.target_user_sid $Configuration.target_edition @($Configuration.optimizations) }
     if ($script:run_state.cleanup_errors.Count -gt 0) { throw [InvalidOperationException]::new('设置已处理，但部分资源未能正常清理，请查看诊断。') }
     $script:run_state.status = 'completed'
     $script:run_state.message = "已确认 Windows 11 $($Configuration.target_release) $($Configuration.target_edition) 及本次设置；Windows 启用状态由现有授权处理。"
@@ -127,7 +129,7 @@ if (!$LibraryOnly) {
         $guard = New-Object Threading.Mutex($false, 'Global\onestep_upgrade_worker')
         $abandoned = $null
         try { $acquired = $guard.WaitOne(0) } catch [Threading.AbandonedMutexException] { $acquired = $true; $abandoned = $_ }
-        if (!$acquired) { throw [InvalidOperationException]::new('另一个升级或恢复任务仍在运行。') }
+        if (!$acquired) { throw (Add-FailureCode ([InvalidOperationException]::new('另一个升级或恢复任务仍在运行。')) 'upgrade.task.already_running') }
         $existing = Join-Path $directory $result_name
         if (!$Rollback -and !$RestoreSettings -and (Test-Path -LiteralPath $existing)) {
             $prior = Get-Content -LiteralPath $existing -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -141,11 +143,13 @@ if (!$LibraryOnly) {
         $initialized = $true
         if ($null -ne $abandoned) { Add-CleanupError $abandoned 'abandoned_worker_mutex' }
         Invoke-PostUpgrade $config -UndoUpgrade:$Rollback -UndoSettings:$RestoreSettings
+        $script:run_state.ok = $true
         Write-RunState -Required
         $exit_code = 0
     } catch {
         if ($initialized) {
             Write-RunFailure $_
+            $exit_code = Get-ClassExitCode (Get-FailureEntry $script:run_state.code).class
             if ($script:journal_ready) {
                 try { $null = Restore-RegistryJournal -Group 'compatibility' } catch { Add-CleanupError $_ 'post_failure_restore_compatibility' }
             }

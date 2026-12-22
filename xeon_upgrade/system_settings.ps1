@@ -47,7 +47,8 @@ function Set-RegistryValueState {
         return
     }
     if (!(Test-Path -LiteralPath $Path -ErrorAction Stop)) {
-        $created_key = New-Item -Path $Path -ErrorAction Stop
+        # -Force creates missing parents; it is safe here because the key itself does not exist.
+        $created_key = New-Item -Path $Path -Force -ErrorAction Stop
         if ($created_key -is [IDisposable]) { try { $created_key.Dispose() } catch { Add-CleanupError $_ 'created_registry_key_dispose' } }
     }
     $value = $State.value
@@ -63,12 +64,12 @@ function Set-RegistryValueState {
     $null = New-ItemProperty -LiteralPath $Path -Name $Name -Value $value -PropertyType $State.kind -Force -ErrorAction Stop
 }
 
-function Open-RegistryJournal([string]$Path, [switch]$RequireExisting) {
+function Open-RegistryJournal([string]$Path, [switch]$RequireExisting, [string]$ExpectedRunId = $script:run_state.run_id) {
     $script:journal_ready = $false
     $script:journal_path = $Path
     if (Test-Path -LiteralPath $Path -ErrorAction Stop) {
         $script:registry_journal = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($script:registry_journal.schema_version -ne 1 -or $script:registry_journal.run_id -cne $script:run_state.run_id) {
+        if ($script:registry_journal.schema_version -ne 1 -or $script:registry_journal.run_id -cne $ExpectedRunId) {
             throw [InvalidOperationException]::new('The registry journal belongs to a different run or schema.')
         }
     } else {
@@ -176,16 +177,16 @@ function Resolve-UserSettingPath([string]$Path, [string]$UserRoot) {
     return $Path
 }
 
-function Invoke-DefaultOptimization($Hardware, [string]$UserSid) {
+function Invoke-DefaultOptimization($Hardware, [string]$UserSid, [string]$Edition = 'ProfessionalWorkstation', $Ids = $null) {
     $user_root = $null
     try {
         $user_root = Get-UserRegistryRoot $UserSid
-        $plans = @(Get-OptimizationPlan -Hardware $Hardware); $completed = 0
+        $plans = @(Get-OptimizationPlan -Hardware $Hardware -Edition $Edition -Ids $Ids); $completed = 0
         foreach ($plan in $plans) {
             $plan.path = Resolve-UserSettingPath $plan.path $user_root.path
             $null = Set-RecordedRegistryValue $plan 'optimization'
             $completed++
-            Write-UpgradeProgress -Kind percent -Percent (100.0 * $completed / $plans.Count) -Activity 'apply_default_settings' -Message ("设置已处理 $completed/$($plans.Count)：$($plan.id)") -Force
+            Write-UpgradeProgress -Kind percent -Percent (100.0 * $completed / [Math]::Max(1, $plans.Count)) -Activity 'apply_default_settings' -Message ("设置已处理 $completed/$($plans.Count)：$($plan.id)") -Force
         }
         $script:run_state.settings += [pscustomobject]@{ id = 'power_scheme'; status = 'preserved'; reason = "Keep the existing OEM/user power scheme; battery=$($Hardware.has_battery), modern_standby=$($Hardware.modern_standby). No measured basis for forcing maximum power." }
         $script:run_state.settings += [pscustomobject]@{ id = 'page_file'; status = 'preserved'; reason = 'Keep existing memory and crash-dump policy; no arbitrary fixed size or disabled page file.' }

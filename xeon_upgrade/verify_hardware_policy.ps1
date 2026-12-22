@@ -109,22 +109,29 @@ $test_hardware = Get-ValidProfile
 $before = $test_hardware | ConvertTo-Json -Compress
 $plan = @(Get-OptimizationPlan -Hardware $test_hardware)
 Assert-PolicyCondition (($test_hardware | ConvertTo-Json -Compress) -eq $before) 'Policy generation mutated its input.'
-Assert-PolicyCondition (@($plan.id | Sort-Object -Unique).Count -eq $plan.Count) 'Plan IDs are not unique.'
-Assert-PolicyCondition (@($plan | Where-Object { $_.id -eq 'reduce_window_animations' -and $_.applicability -eq 'not_applicable' }).Count -eq 1) 'Normal hardware was assigned unnecessary animation changes.'
-Assert-PolicyCondition (@($plan | Where-Object { $_.name -eq 'AllowTelemetry' -and $_.value -eq 1 }).Count -eq 1) 'Pro diagnostic minimum is incorrect.'
-Assert-PolicyCondition (@($plan | Where-Object { $_.path -match 'Services|DeviceGuard|WindowsUpdate|Memory Management|Power' -or $_.name -match 'DisableWindowsConsumerFeatures|TurnOffWindowsCopilot|Bypass' }).Count -eq 0) 'Plan changes a protected function or uses an unsupported policy.'
+Assert-PolicyCondition (@($plan | ForEach-Object { $_.path + '/' + $_.name } | Sort-Object -Unique).Count -eq $plan.Count) 'Two plan rows write the same value.'
+Assert-PolicyCondition ((@($plan.id | Select-Object -Unique) -join ',') -ceq 'background_apps,edge_preload,suggestions,animations') 'The default list changed.'
+Assert-PolicyCondition (@($plan | Where-Object { $_.id -eq 'animations' -and $_.applicability -ne 'not_applicable' }).Count -eq 0) 'Normal hardware was assigned unnecessary animation changes.'
+Assert-PolicyCondition (@(Get-OptimizationPlan $test_hardware -Ids @()).Count -eq 0) 'An empty choice was replaced by the default list.'
+Assert-PolicyCondition (@(Get-OptimizationPlan $test_hardware -Edition 'Core' | Where-Object { $_.id -eq 'background_apps' -and $_.applicability -eq 'applicable' }).Count -eq 0) 'A Pro policy was promised on Home.'
+Assert-PolicyFailure { Get-OptimizationPlan $test_hardware -Ids @('disable_defender') } 'optimization.id'
+# Protection stays on: nothing in the whole table touches it, and memory integrity is never a default.
+$catalog = @(Get-OptimizationCatalog)
+Assert-PolicyCondition (@($catalog | Where-Object { $_.path -match 'Services|WindowsUpdate|Defender|Firewall|SystemRestore|Policies/System|Memory Management|Power' }).Count -eq 0) 'The table changes a protected function.'
+Assert-PolicyCondition (@($catalog | Where-Object { $_.path -match 'DeviceGuard' -and ($_.id -ne 'memory_integrity' -or $_.default -ne '0') }).Count -eq 0) 'Memory integrity is part of the default list.'
+Assert-PolicyCondition (@($catalog | Where-Object { $_.source -notmatch '^https://(learn|support)\.microsoft\.com/' }).Count -eq 0) 'An item has no Microsoft source.'
 foreach ($item in $plan) {
     Assert-PolicyCondition ($item.applicability -in @('applicable', 'not_applicable') -and ![string]::IsNullOrWhiteSpace($item.reason)) "Plan item $($item.id) has no explicit result/reason."
     Assert-PolicyCondition (($item.scope -eq 'machine' -and $item.path.StartsWith('HKLM:/')) -or ($item.scope -eq 'user' -and $item.path.StartsWith('HKCU:/'))) "Registry scope mismatch for $($item.id)."
 }
 $test_hardware.memory_bytes = 4GB
 $low_memory_plan = @(Get-OptimizationPlan $test_hardware)
-Assert-PolicyCondition (@($low_memory_plan | Where-Object { $_.id -eq 'reduce_window_animations' -and $_.applicability -eq 'applicable' }).Count -eq 1) 'Low-memory adaptation was not selected.'
+Assert-PolicyCondition (@($low_memory_plan | Where-Object { $_.id -eq 'animations' -and $_.applicability -eq 'applicable' }).Count -eq 2) 'Low-memory adaptation was not selected.'
 $test_hardware = Get-ValidProfile
 $test_hardware.physical_cores = 2
 $test_hardware.logical_processors = 4
 $small_cpu_plan = @(Get-OptimizationPlan $test_hardware)
-Assert-PolicyCondition (@($small_cpu_plan | Where-Object { $_.id -eq 'reduce_window_animations' -and $_.applicability -eq 'applicable' }).Count -eq 1) 'Two-core adaptation was not selected.'
+Assert-PolicyCondition (@($small_cpu_plan | Where-Object { $_.id -eq 'animations' -and $_.applicability -eq 'applicable' }).Count -eq 2) 'Two-core adaptation was not selected.'
 $test_hardware = Get-ValidProfile
 $test_hardware.has_battery = $true
 $test_hardware.modern_standby = $true

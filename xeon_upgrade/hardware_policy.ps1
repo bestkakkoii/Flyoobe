@@ -410,32 +410,39 @@ function Get-TargetEdition {
     return 'ProfessionalWorkstation'
 }
 
+# optimizations.csv is the one list of changes; every row names its source. The window shows it by id.
+function Get-OptimizationCatalog {
+    return @(Import-Csv -LiteralPath (Join-Path $PSScriptRoot 'optimizations.csv') -Encoding UTF8 -ErrorAction Stop)
+}
+
+function Get-DefaultOptimizationId {
+    return @(Get-OptimizationCatalog | Where-Object { $_.default -eq '1' } | ForEach-Object { $_.id } | Select-Object -Unique)
+}
+
+function Assert-OptimizationId($Ids) {
+    $known = @(Get-OptimizationCatalog | ForEach-Object { $_.id } | Select-Object -Unique)
+    $unknown = @(@($Ids) | Where-Object { $_ -isnot [string] -or $_ -cnotin $known })
+    if ($unknown.Count -gt 0) { throw [ArgumentException]::new("optimization.id: unknown item '$($unknown -join ',')'.") }
+}
+
 function Get-OptimizationPlan {
-    param([Parameter(Mandatory = $true)]$Hardware)
+    param([Parameter(Mandatory = $true)]$Hardware, [string]$Edition = 'ProfessionalWorkstation', $Ids = $null)
     $null = Assert-HardwareProfile -Hardware $Hardware
-    # Pro-supported policy mappings: policy-csp-privacy, policy-csp-system, policy-csp-experience.
-    # User preferences: https://learn.microsoft.com/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration
-    # The cited per-user values do not require Enterprise policies. A readback proves the
-    # preference was stored, not that every future Windows shell will render it identically.
-    $preferences = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/ContentDeliveryManager'
-    $items = @(
-        [pscustomobject]@{ id = 'disable_advertising_id'; scope = 'machine'; path = 'HKLM:/Software/Policies/Microsoft/Windows/AdvertisingInfo'; name = 'DisabledByGroupPolicy'; kind = 'DWord'; value = 1; reason = 'Disable the advertising identifier through a policy supported by Pro.'; applicability = 'applicable' }
-        [pscustomobject]@{ id = 'required_diagnostic_data'; scope = 'machine'; path = 'HKLM:/Software/Policies/Microsoft/Windows/DataCollection'; name = 'AllowTelemetry'; kind = 'DWord'; value = 1; reason = 'Disable optional diagnostic data while retaining the supported Pro minimum and update diagnostics.'; applicability = 'applicable' }
-        [pscustomobject]@{ id = 'disable_tailored_experiences'; scope = 'user'; path = 'HKCU:/Software/Policies/Microsoft/Windows/CloudContent'; name = 'DisableTailoredExperiencesWithDiagnosticData'; kind = 'DWord'; value = 1; reason = 'Do not reuse diagnostic data for personalized tips and offers.'; applicability = 'applicable' }
-        [pscustomobject]@{ id = 'disable_windows_tips'; scope = 'user'; path = $preferences; name = 'SubscribedContent-338389Enabled'; kind = 'DWord'; value = 0; reason = 'Disable the documented per-user tips subscription without suppressing application or security notifications.'; applicability = 'applicable' }
-        [pscustomobject]@{ id = 'disable_settings_suggestions'; scope = 'user'; path = $preferences; name = 'SubscribedContent-338393Enabled'; kind = 'DWord'; value = 0; reason = 'Disable the documented Settings suggestion subscription.'; applicability = 'applicable' }
-        [pscustomobject]@{ id = 'disable_settings_suggestions_primary'; scope = 'user'; path = $preferences; name = 'SubscribedContent-353694Enabled'; kind = 'DWord'; value = 0; reason = 'Disable the additional Settings suggestion subscription documented by Microsoft.'; applicability = 'applicable' }
-        [pscustomobject]@{ id = 'disable_settings_suggestions_secondary'; scope = 'user'; path = $preferences; name = 'SubscribedContent-353696Enabled'; kind = 'DWord'; value = 0; reason = 'Disable the remaining documented Settings suggestion subscription.'; applicability = 'applicable' }
-    )
-    $constrained = [long]$Hardware.memory_bytes -lt 8GB -or [long]$Hardware.physical_cores -le 2
-    $animation_reason = 'Preserve existing animations on this hardware; no measured performance improvement is claimed.'
-    $animation_applicability = 'not_applicable'
-    if ($constrained) {
-        $animation_reason = 'Reduce minimize/maximize animation work on a device with under 8 GiB RAM or at most two physical cores; effective after the next sign-in.'
-        $animation_applicability = 'applicable'
+    $catalog = Get-OptimizationCatalog
+    if ($null -eq $Ids) { $Ids = Get-DefaultOptimizationId }
+    Assert-OptimizationId $Ids
+    # Animations cost noticeable work only on weak computers.
+    $weak = [long]$Hardware.memory_bytes -lt 8GB -or [long]$Hardware.physical_cores -le 2
+    $items = @()
+    foreach ($row in $catalog) {
+        if ($row.id -notin @($Ids)) { continue }
+        $applicability = 'applicable'; $reason = $row.source
+        # The policy CSP lists these values for Pro and above; on Home they would be a promise without effect.
+        if ($row.editions -eq 'pro' -and $Edition -in @('Core', 'CoreSingleLanguage')) { $applicability = 'not_applicable'; $reason = 'The policy does not apply to Home editions.' }
+        elseif ($row.when -eq 'weak' -and !$weak) { $applicability = 'not_applicable'; $reason = 'Only for computers under 8 GiB memory or with at most two cores.' }
+        $value = $row.value
+        if ($row.kind -eq 'DWord') { $value = [int]$row.value }
+        $items += [pscustomobject]@{ id = $row.id; scope = $row.scope; path = $row.path; name = $row.name; kind = $row.kind; value = $value; reason = $reason; applicability = $applicability }
     }
-    $items += [pscustomobject]@{ id = 'reduce_window_animations'; scope = 'user'; path = 'HKCU:/Control Panel/Desktop/WindowMetrics'; name = 'MinAnimate'; kind = 'String'; value = '0'; reason = $animation_reason; applicability = $animation_applicability }
-    # Power, pagefile, security, services, virtualization and existing cloud settings are
-    # intentionally absent. Preserve OEM/Modern Standby power policy and automatic pagefile behavior.
     return $items
 }

@@ -1386,7 +1386,7 @@ namespace onestep_upgrade
 
         private async Task extract_resources(string directory)
         {
-            string[] names = { "upgrade_worker.ps1", "upgrade_diagnostics.ps1", "hardware_policy.ps1", "system_settings.ps1", "media_inspection.ps1", "media_source.ps1", "post_upgrade.ps1", "languages.csv", "Fido.ps1" };
+            string[] names = { "upgrade_worker.ps1", "upgrade_diagnostics.ps1", "hardware_policy.ps1", "system_settings.ps1", "media_inspection.ps1", "media_source.ps1", "post_upgrade.ps1", "languages.csv", "optimizations.csv", "error_codes.csv", "Fido.ps1" };
             long total = 0;
             foreach (string name in names)
             {

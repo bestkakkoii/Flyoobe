@@ -127,6 +127,12 @@ try {
     $selection_key = 'AAAAA-BBBBB-CCCCC-DDDDD-EEEEE'
     $scan_arguments = Get-SetupArgument -Scan -ImageIndex 6 -ProductKey $selection_key -DiagnosticPath $diagnostic_directory
     $install_arguments = Get-SetupArgument -ImageIndex 6 -ProductKey $selection_key -DiagnosticPath $diagnostic_directory
+    # The exact command lines of 7f25e38, the version a real user's upgrade proved. Changing them needs a new real upgrade.
+    $proven = '/Auto Upgrade /Quiet /EULA Accept /DynamicUpdate Disable /MigrateDrivers All /ShowOOBE None /ImageIndex 6 /PKey ' + $selection_key + ' /CopyLogs "' + $diagnostic_directory + '\setup_failure.zip"'
+    $proven_hooks = ' /PostOOBE "' + $diagnostic_directory + '\setupcomplete.cmd" /PostRollback "' + $diagnostic_directory + '\setuprollback.cmd" /PostRollbackContext System'
+    Assert-WorkerCondition ($scan_arguments -ceq ($proven + ' /Compat ScanOnly /NoReboot')) 'The proven scan arguments changed.'
+    Assert-WorkerCondition ($install_arguments -ceq ($proven + $proven_hooks)) 'The proven install arguments changed.'
+    Assert-WorkerCondition ((Get-SetupArgument -Bypass -ImageIndex 6 -ProductKey $selection_key -DiagnosticPath $diagnostic_directory) -ceq ('/Product Server ' + $proven + $proven_hooks)) 'The proven compatibility arguments changed.'
     $bypass_arguments = Get-SetupArgument -Scan -Bypass
     Assert-WorkerCondition ($scan_arguments -match '/Compat ScanOnly' -and $scan_arguments -match '/NoReboot' -and $scan_arguments -notmatch '/Product Server|/PostOOBE|/PostRollback') 'Native scan unexpectedly bypasses policy, installs, or registers completion hooks.'
     Assert-WorkerCondition ($install_arguments -match '/Auto Upgrade' -and $install_arguments -notmatch '/Auto (Clean|DataOnly)|/NoReboot|/Product Server|/Compat IgnoreWarning') 'Native installation lost its preservation or compatibility contract.'
