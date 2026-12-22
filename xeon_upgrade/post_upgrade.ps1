@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/upgrade_diagnostics.ps1"
 . "$PSScriptRoot/hardware_policy.ps1"
 . "$PSScriptRoot/system_settings.ps1"
+. "$PSScriptRoot/continuation.ps1"
 
 function Assert-PostUpgradeConfiguration($Configuration, [string]$ExpectedRunId) {
     if ($null -eq $Configuration) { throw [IO.InvalidDataException]::new('The hook configuration is missing.') }
@@ -157,6 +158,11 @@ if (!$LibraryOnly) {
         }
         else { [Console]::Error.WriteLine((Protect-DiagnosticText $_.Exception.ToString())) }
     } finally {
+        # The window reports the outcome at the next sign-in. Without it the upgrade itself is still complete.
+        if ($initialized -and !$RestoreSettings) {
+            try { Register-Continuation $config.target_user_sid $config.run_id }
+            catch { $script:run_state.diagnostic_errors += ConvertTo-ErrorDetail $_ 'register_continuation' }
+        }
         if ($null -ne $guard) {
             try { if ($acquired) { $guard.ReleaseMutex() }; $guard.Dispose() }
             catch { if ($initialized) { Add-CleanupError $_ 'release_post_upgrade_mutex' }; [Console]::Error.WriteLine($_.Exception.ToString()); $exit_code = 1 }

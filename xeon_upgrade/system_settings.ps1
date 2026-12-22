@@ -7,9 +7,12 @@ function Resolve-RegistryAccessPath([string]$Path) {
     $canonical = $Path.Replace('\', '/')
     foreach ($prefix in $script:user_hive_map.Keys) {
         if ($canonical.StartsWith($prefix + '/', [StringComparison]::OrdinalIgnoreCase)) {
-            return $script:user_hive_map[$prefix] + $canonical.Substring($prefix.Length)
+            $Path = $script:user_hive_map[$prefix] + $canonical.Substring($prefix.Length)
+            break
         }
     }
+    # The registry provider finds nothing behind 'Registry::HKEY_USERS/...'; only drive paths accept '/'.
+    if ($Path.StartsWith('Registry::', [StringComparison]::OrdinalIgnoreCase)) { return $Path.Replace('/', '\') }
     return $Path
 }
 
@@ -150,7 +153,7 @@ function Get-UserRegistryRoot([string]$Sid) {
     $user_profile = Get-ItemProperty -LiteralPath $profile_key -Name ProfileImagePath -ErrorAction Stop
     $profile_path = [Environment]::ExpandEnvironmentVariables($user_profile.ProfileImagePath)
     $loaded_root = 'Registry::HKEY_USERS/' + $Sid
-    if (Test-Path -LiteralPath $loaded_root -ErrorAction Stop) {
+    if (Test-Path -LiteralPath (Resolve-RegistryAccessPath $loaded_root) -ErrorAction Stop) {
         return [pscustomobject]@{ path = $loaded_root; mount_name = $null; sid = $Sid }
     }
     $hive = Join-Path $profile_path 'NTUSER.DAT'

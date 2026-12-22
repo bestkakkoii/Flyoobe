@@ -187,7 +187,7 @@ function Get-EditionImage([string]$Root, $Language, $Descriptor, [string]$Editio
         $load = Invoke-RecordedProcess 'load_image_registry' $reg ('load "HKLM\' + $hive_name + '" "' + $hive + '"')
         if ($load.exit_code -ne 0) { throw [InvalidOperationException]::new("映像版本读取失败：$($load.exit_hex)。详见 $($load.stdout) 与 $($load.stderr)。") }
         $loaded = $true
-        $key = Get-Item -LiteralPath ('Registry::HKEY_LOCAL_MACHINE/' + $hive_name + '/Microsoft/Windows NT/CurrentVersion') -ErrorAction Stop
+        $key = Get-Item -LiteralPath ('Registry::HKEY_LOCAL_MACHINE\' + $hive_name + '\Microsoft\Windows NT\CurrentVersion') -ErrorAction Stop
         try {
             $version_info = [pscustomobject]@{
                 DisplayVersion = $key.GetValue('DisplayVersion', $null); CurrentBuildNumber = $key.GetValue('CurrentBuildNumber', $null)

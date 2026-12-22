@@ -325,7 +325,7 @@ function New-SetupHook {
     if (!$PSCmdlet.ShouldProcess($script:run_directory, 'Prepare completion and rollback hooks')) { throw [OperationCanceledException]::new('Setup hook creation was not requested.') }
     $config = [pscustomobject]@{ schema_version = 3; run_id = $script:run_state.run_id; target_release = $Image.release; target_edition = $Image.edition; target_version = $Image.version; target_culture = $Image.culture; display_culture = $DisplayCulture; optimizations = @($Optimizations | Where-Object { $_ }); target_user_sid = $UserSid }
     $null = Write-AtomicJson (Join-Path $script:run_directory 'upgrade_config.json') $config
-    foreach ($name in @('post_upgrade.ps1', 'upgrade_diagnostics.ps1', 'hardware_policy.ps1', 'system_settings.ps1', 'languages.csv', 'optimizations.csv', 'error_codes.csv')) {
+    foreach ($name in @('post_upgrade.ps1', 'upgrade_diagnostics.ps1', 'hardware_policy.ps1', 'system_settings.ps1', 'continuation.ps1', 'languages.csv', 'optimizations.csv', 'error_codes.csv')) {
         $source = Join-Path $PSScriptRoot $name; $target = Join-Path $script:run_directory $name
         if ([IO.Path]::GetFullPath($source) -ine [IO.Path]::GetFullPath($target)) { Copy-Item -LiteralPath $source -Destination $target -ErrorAction Stop }
     }
