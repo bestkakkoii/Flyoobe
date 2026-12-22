@@ -134,9 +134,43 @@ function Get-InspectedImageTarget($Target, $VersionInfo) {
     }
 }
 
+# Decodes the key inside a DigitalProductId value, the inverse of what Windows writes there.
+function ConvertFrom-DigitalProductId([byte[]]$Value) {
+    if ($null -eq $Value -or $Value.Length -lt 67) { throw [IO.InvalidDataException]::new('The DigitalProductId value is too short.') }
+    $alphabet = 'BCDFGHJKMPQRTVWXY2346789'
+    [byte[]]$packed = $Value[52..66]
+    # Bit 3 of the last byte marks the form since Windows 8, where one N stands at the coded place.
+    $has_n = ($packed[14] -band 8) -ne 0
+    $packed[14] = $packed[14] -band 0xF7
+    if (@($packed | Where-Object { $_ -ne 0 }).Count -eq 0) { throw [IO.InvalidDataException]::new('The DigitalProductId value holds no key.') }
+    $text = ''; $digit = 0
+    for ($place = 24; $place -ge 0; $place--) {
+        $digit = 0
+        for ($index = 14; $index -ge 0; $index--) {
+            $digit = $digit * 256 + $packed[$index]
+            $packed[$index] = [byte][Math]::Floor($digit / 24)
+            $digit = $digit % 24
+        }
+        $text = $alphabet[$digit] + $text
+    }
+    if ($has_n) { $text = $text.Substring(1).Insert($digit, 'N') }
+    return ($text -replace '^(.{5})(.{5})(.{5})(.{5})(.{5})$', '$1-$2-$3-$4-$5')
+}
+
+# The default key Microsoft stores in each image. It selects the edition and activates nothing.
+function Get-ImageDefaultKey($VersionKey, [string]$Edition) {
+    $key = $VersionKey.OpenSubKey('DefaultProductKey2')
+    if ($null -eq $key) { return $null }
+    try {
+        if ($key.GetValue('EditionId') -cne $Edition) { return $null }
+        return [pscustomobject]@{ edition = $Edition; key = ConvertFrom-DigitalProductId $key.GetValue('DigitalProductId') }
+    } finally { $key.Dispose() }
+}
+
 function Get-EditionImage([string]$Root, $Language, $Descriptor, [string]$Edition = 'ProfessionalWorkstation') {
     # Capture scalar values before native work; resolving another release mid-run is forbidden.
     $captured_target = Get-CapturedMediaTarget $Language $Descriptor $Edition
+    $script:image_default_key = $null
     $dism = Join-Path $Root 'sources/dism.exe'
     if (!(Test-Path -LiteralPath $dism -PathType Leaf -ErrorAction Stop)) { throw [IO.FileNotFoundException]::new('The verified media does not provide a matching DISM engine; older host DISM cannot inspect this image.', $dism) }
     $null = Assert-MicrosoftSignature $dism
@@ -195,6 +229,8 @@ function Get-EditionImage([string]$Root, $Language, $Descriptor, [string]$Editio
                 CurrentMajorVersionNumber = $key.GetValue('CurrentMajorVersionNumber', $null); CurrentMinorVersionNumber = $key.GetValue('CurrentMinorVersionNumber', $null)
             }
             $inspected = Get-InspectedImageTarget $captured_target $version_info
+            # Kept out of the returned image, because that object goes into the run record.
+            $script:image_default_key = Get-ImageDefaultKey $key $inspected.edition
             return [pscustomobject]@{ image_path = $wim; image_index = $image.image_index; edition = $inspected.edition; release = $inspected.release; version = $inspected.version; culture = $inspected.culture; architecture = $inspected.architecture; inspection_engine = [pscustomobject]@{ path = $dism; version = $engine_version.FileVersion } }
         } finally { try { $key.Dispose() } catch { Add-CleanupError $_ 'close_image_registry' } }
     } finally {

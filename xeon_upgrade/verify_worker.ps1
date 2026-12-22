@@ -155,6 +155,12 @@ try {
     $null = Get-WorkerFailure { Get-MediaInstallationKey $media_root ProfessionalWorkstation }
     [IO.File]::WriteAllText($product_file, "Professional=FFFFF-GGGGG-HHHHH-IIIII-JJJJJ`r`n")
     $null = Get-WorkerFailure { Get-MediaInstallationKey $media_root ProfessionalWorkstation }
+    # Without product.ini only the key of the same edition from the inspected image counts.
+    [IO.File]::Delete($product_file)
+    $image_key = [pscustomobject]@{ edition = 'ProfessionalWorkstation'; key = $selection_key }
+    Assert-WorkerCondition ((Get-MediaInstallationKey $media_root ProfessionalWorkstation $image_key) -ceq $selection_key) 'The key of the inspected image was not used.'
+    $null = Get-WorkerFailure { Get-MediaInstallationKey $media_root Professional $image_key }
+    $null = Get-WorkerFailure { Get-MediaInstallationKey $media_root ProfessionalWorkstation }
 
     Initialize-DownloadFixture 'stream_measurement'
     $input_stream = New-Object IO.MemoryStream(,[byte[]](1, 2, 3, 4, 5))

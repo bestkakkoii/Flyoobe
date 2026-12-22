@@ -276,8 +276,14 @@ function Get-SetupFailureMessage([uint32]$Code) {
     }
 }
 
-function Get-MediaInstallationKey([string]$Root, [string]$Edition) {
-    $content = Get-Content -LiteralPath (Join-Path $Root 'sources/product.ini') -Raw -ErrorAction Stop
+# Media since 2026-12 has no product.ini any more; the inspected image names the same key.
+function Get-MediaInstallationKey([string]$Root, [string]$Edition, $ImageKey = $null) {
+    $path = Join-Path $Root 'sources/product.ini'
+    if (!(Test-Path -LiteralPath $path -PathType Leaf -ErrorAction Stop)) {
+        if ($null -eq $ImageKey -or $ImageKey.edition -cne $Edition) { throw [InvalidOperationException]::new("The official media names no installation key for $Edition.") }
+        return $ImageKey.key
+    }
+    $content = Get-Content -LiteralPath $path -Raw -ErrorAction Stop
     $key_matches = [regex]::Matches($content, '(?im)^\s*' + [regex]::Escape($Edition) + '\s*=\s*([A-Z0-9]{5}(?:-[A-Z0-9]{5}){4})\s*$')
     if ($key_matches.Count -ne 1) { throw [InvalidOperationException]::new("官方媒体未提供唯一的 $Edition 安装选择密钥。") }
     # Microsoft's public media-selection key is not activation or proof of entitlement.
@@ -414,7 +420,7 @@ function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [str
             $image = Get-EditionImage $root $preflight.language $descriptor $preflight.target_edition
             if ($script:run_state.cleanup_errors.Count -gt $cleanup_before) { throw [InvalidOperationException]::new('映像检查的清理未完整完成，已停止安装。') }
             $script:run_state.media | Add-Member -NotePropertyName image -NotePropertyValue $image
-            return [pscustomobject]@{ root = $root; image = $image; key = Get-MediaInstallationKey $root $preflight.target_edition }
+            return [pscustomobject]@{ root = $root; image = $image; key = Get-MediaInstallationKey $root $preflight.target_edition $script:image_default_key }
         }
         $disposition = Get-TargetDisposition $media_info.image $preflight.current_version $preflight.current_edition $preflight.current_release
         $null = New-SetupHook $UserSid $media_info.image $preflight.display.display_culture $Optimizations

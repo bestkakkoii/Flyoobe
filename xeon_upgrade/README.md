@@ -29,7 +29,7 @@ One net48 WinForms file (`onestep_upgrade.exe`) carries Windows PowerShell 5.1 s
 
 ## Edition and language
 
-Default target is `ProfessionalWorkstation`; `-EditionChoice keep` keeps `Core`, `CoreSingleLanguage`, `Professional` or `ProfessionalWorkstation`. The key that selects the image comes from the verified media's `product.ini`; it activates nothing.
+Default target is `ProfessionalWorkstation`; `-EditionChoice keep` keeps `Core`, `CoreSingleLanguage`, `Professional` or `ProfessionalWorkstation`. The key that selects the image comes from the verified media: from `sources/product.ini`, or from `DefaultProductKey2` in the registry of the inspected image where that file is missing, as in the 26H2 media of December 2026. It is Microsoft's public installation key and activates nothing.
 
 Setup keeps programs only when the media has the base language of the installed Windows. The media therefore always has that language, and `-DisplayLanguage` adds another one after the upgrade with `Install-Language`. A Single Language edition cannot add one.
 

@@ -102,4 +102,23 @@ foreach ($case in @(
 }
 $missing_revision = $version_info.PSObject.Copy(); $missing_revision.PSObject.Properties.Remove('UBR')
 Assert-ActionFailure { Get-InspectedImageTarget $captured $missing_revision } 'Missing image revision was invented' 'UBR'
+# Invented keys, packed the way Windows stores them.
+function ConvertTo-DigitalProductId([string]$Key) {
+    $alphabet = 'BCDFGHJKMPQRTVWXY2346789'
+    $plain = $Key.Replace('-', ''); $place = $plain.IndexOf('N')
+    if ($place -ge 0) { $plain = $alphabet[$place] + $plain.Remove($place, 1) }
+    $number = [Numerics.BigInteger]::Zero
+    foreach ($letter in $plain.ToCharArray()) { $number = $number * 24 + $alphabet.IndexOf($letter) }
+    $value = New-Object byte[] 164
+    $bytes = $number.ToByteArray(); [Array]::Copy($bytes, 0, $value, 52, [Math]::Min(15, $bytes.Length))
+    if ($place -ge 0) { $value[66] = $value[66] -bor 8 }
+    return ,$value
+}
+Add-Type -AssemblyName System.Numerics
+foreach ($invented in @('BCDFG-HJKMP-QRTVW-XY234-6789B', 'NCDFG-HJKMP-QRTVW-XY234-6789B', 'BCDFG-HJKMN-QRTVW-XY234-6789B', 'BBBBB-BBBBB-BBBBB-BBBBB-BBBBC')) {
+    Assert-True ((ConvertFrom-DigitalProductId (ConvertTo-DigitalProductId $invented)) -ceq $invented) "A stored key was read wrongly: $invented"
+}
+Assert-ActionFailure { ConvertFrom-DigitalProductId (New-Object byte[] 164) } 'An empty value was accepted as a key.'
+Assert-ActionFailure { ConvertFrom-DigitalProductId (New-Object byte[] 20) } 'A short value was accepted as a key.'
+
 Write-Output "PASS: $script:passed media metadata/argument checks; Windows DISM, registry mounting and actual ISO inspection were not executed."
