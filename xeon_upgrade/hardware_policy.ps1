@@ -7,7 +7,7 @@ using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
-namespace flyoobe_upgrade
+namespace onestep_upgrade
 {
     public static class hardware_probe
     {
@@ -282,7 +282,7 @@ namespace flyoobe_upgrade
 '@
 
 function Initialize-HardwareProbe {
-    if ($null -eq ('flyoobe_upgrade.hardware_probe' -as [type])) {
+    if ($null -eq ('onestep_upgrade.hardware_probe' -as [type])) {
         Add-Type -TypeDefinition $script:hardware_probe_source -Language CSharp -ErrorAction Stop
     }
     return $true
@@ -293,7 +293,7 @@ function Get-HardwareProfile {
         throw [PlatformNotSupportedException]::new('hardware.platform: native Windows probes require Windows.')
     }
     $null = Initialize-HardwareProbe
-    $native = [flyoobe_upgrade.hardware_probe]::capture()
+    $native = [onestep_upgrade.hardware_probe]::capture()
     $processors = @(Get-CimInstance -ClassName Win32_Processor -OperationTimeoutSec 30 -ErrorAction Stop)
     if ($processors.Count -eq 0) {
         throw [InvalidOperationException]::new('hardware.cim: Win32_Processor returned no processors.')
@@ -363,24 +363,51 @@ function Assert-HardwareProfile {
     return $Hardware
 }
 
+# languages.csv is the one list of Windows 11 media languages; the window reads the same file.
+# Names are those of Microsoft's download page and its SKU service.
+function Get-LanguageCatalog {
+    $rows = @(Import-Csv -LiteralPath (Join-Path $PSScriptRoot 'languages.csv') -Encoding UTF8 -ErrorAction Stop)
+    if ($rows.Count -eq 0) { throw [IO.InvalidDataException]::new('language.catalog: languages.csv holds no language.') }
+    return $rows
+}
+
 function Get-LanguageProfile {
+    # Accepts the four-digit LCID or the culture name. Older Windows reports two retired names.
     param([Parameter(Mandatory = $true)][string]$InstallLanguage)
-    $normalized = $InstallLanguage.Trim().ToUpperInvariant()
-    switch ($normalized) {
-        '0804' { $culture = 'zh-CN'; $fido_language = 'Chinese (Simplified)'; $hash_label = 'Chinese Simplified 64-bit' }
-        '0404' { $culture = 'zh-TW'; $fido_language = 'Chinese (Traditional)'; $hash_label = 'Chinese Traditional 64-bit' }
-        '0409' { $culture = 'en-US'; $fido_language = 'English'; $hash_label = 'English 64-bit' }
-        '0809' { $culture = 'en-GB'; $fido_language = 'English International'; $hash_label = 'English International 64-bit' }
-        default {
-            throw [PlatformNotSupportedException]::new("language.install_language: '$InstallLanguage' has no verified official media mapping; refusing a cross-language upgrade.")
-        }
+    $requested = $InstallLanguage.Trim()
+    $retired = @{ 'zh-HK' = 'zh-TW'; 'sr-Latn-CS' = 'sr-Latn-RS' }
+    if ($retired.ContainsKey($requested)) { $requested = $retired[$requested] }
+    $rows = @(Get-LanguageCatalog | Where-Object { $_.lcid -ieq $requested -or $_.culture -ieq $requested })
+    if ($rows.Count -ne 1) {
+        throw [PlatformNotSupportedException]::new("language.install_language: '$InstallLanguage' has no official Windows 11 media; refusing a cross-language upgrade.")
     }
     return [pscustomobject]@{
-        install_language = $normalized
-        culture = $culture
-        fido_language = $fido_language
-        hash_label = $hash_label
+        install_language = $rows[0].lcid; culture = $rows[0].culture
+        fido_language = $rows[0].sku_name; hash_label = $rows[0].hash_label
     }
+}
+
+# Setup keeps programs only when the media carries the installed base language, so the media
+# language is never the chosen display language. The chosen one is added after the upgrade.
+function Get-DisplayLanguagePlan {
+    param([Parameter(Mandatory = $true)][string]$BaseCulture, [string]$RequestedCulture = '', [Parameter(Mandatory = $true)][string]$TargetEdition)
+    $base = (Get-LanguageProfile $BaseCulture).culture
+    if (!$RequestedCulture) { return [pscustomobject]@{ media_culture = $base; display_culture = $base; add_language = $false } }
+    $display = (Get-LanguageProfile $RequestedCulture).culture
+    if ($display -ne $base -and $TargetEdition -in @('CoreSingleLanguage', 'CoreCountrySpecific')) {
+        throw [NotSupportedException]::new("language.single_language_edition: $TargetEdition cannot add a display language.")
+    }
+    return [pscustomobject]@{ media_culture = $base; display_culture = $display; add_language = ($display -ne $base) }
+}
+
+# Workstations is the default target. Keep holds the installed edition.
+function Get-TargetEdition {
+    param([Parameter(Mandatory = $true)][string]$CurrentEdition, [ValidateSet('workstation', 'keep')][string]$Choice = 'workstation')
+    if ($CurrentEdition -notin @('Core', 'CoreSingleLanguage', 'Professional', 'ProfessionalWorkstation')) {
+        throw [NotSupportedException]::new("edition.source: $CurrentEdition has no program-keeping route in this tool.")
+    }
+    if ($Choice -eq 'keep') { return $CurrentEdition }
+    return 'ProfessionalWorkstation'
 }
 
 function Get-OptimizationPlan {

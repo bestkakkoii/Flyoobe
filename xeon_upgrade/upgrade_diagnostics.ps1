@@ -75,7 +75,7 @@ function Initialize-RunState([string]$Directory, [string]$Operation, [string]$Re
         operation = $Operation; status = 'running'; stage = 'initialize'; message = '正在准备升级任务。'
         started_utc = [DateTime]::UtcNow.ToString('o'); updated_utc = [DateTime]::UtcNow.ToString('o')
         primary_error = $null; cleanup_errors = @(); diagnostic_errors = @(); steps = @(); processes = @()
-        setup_logs = @(); hardware = $null; language = $null; media = $null; media_input = $null; progress = $null; settings = @()
+        setup_logs = @(); hardware = $null; language = $null; target_edition = ''; media = $null; media_input = $null; progress = $null; settings = @()
     }
     Write-RunState -Required
 }
@@ -125,7 +125,7 @@ function Write-UpgradeProgress {
         $version = $null
         if ($null -ne $script:run_state.media.PSObject.Properties['image']) { $version = $script:run_state.media.image.version }
         elseif ($null -ne $script:run_state.media.PSObject.Properties['version']) { $version = $script:run_state.media.version }
-        $target = [pscustomobject]@{ release = $script:run_state.media.release; edition = 'ProfessionalWorkstation'; version = $version; culture = $script:run_state.media.culture }
+        $target = [pscustomobject]@{ release = $script:run_state.media.release; edition = $script:run_state.target_edition; version = $version; culture = $script:run_state.media.culture }
     }
     $snapshot = [pscustomobject][ordered]@{
         schema_version = 1; run_id = $script:run_state.run_id; operation = $script:run_state.operation

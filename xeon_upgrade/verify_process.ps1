@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/upgrade_diagnostics.ps1"
 
 $script:process_checks = 0
-$script:process_fixture_root = Join-Path ([IO.Path]::GetTempPath()) ('flyoobe_process_' + [Guid]::NewGuid().ToString('N'))
+$script:process_fixture_root = Join-Path ([IO.Path]::GetTempPath()) ('onestep_process_' + [Guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($script:process_fixture_root)
 $original_atomic_writer = (Get-Item -LiteralPath Function:Write-AtomicJson).ScriptBlock
 $script:process_atomic_writer = $original_atomic_writer

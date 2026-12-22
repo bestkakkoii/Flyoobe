@@ -16,7 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace flyoobe_upgrade
+namespace onestep_upgrade
 {
     internal static class upgrade_program
     {
@@ -465,7 +465,7 @@ namespace flyoobe_upgrade
             }
             string identity = string.IsNullOrWhiteSpace(run_directory)
                 ? "launcher_" + Guid.NewGuid().ToString("N") : Path.GetFileName(run_directory);
-            string path = Path.Combine(local, "flyoobe_upgrade", "diagnostics", identity);
+            string path = Path.Combine(local, "onestep_upgrade", "diagnostics", identity);
             Directory.CreateDirectory(path);
             lock (directory_gate) { diagnostic_directories.Add(path); }
             return path;
@@ -834,7 +834,7 @@ namespace flyoobe_upgrade
                     var result = new diagnostic_report { path = path, log_directory = string.IsNullOrEmpty(run_directory) ? directory : run_directory };
                     using (var writer = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read), new UTF8Encoding(false)))
                     {
-                        writer.WriteLine("Flyoobe diagnostic snapshot | UTC " + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+                        writer.WriteLine("Upgrade diagnostic snapshot | UTC " + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
                         writer.WriteLine("run_id=" + (string.IsNullOrEmpty(run_directory) ? "launcher" : Path.GetFileName(run_directory)));
                         writer.WriteLine("This report includes available text diagnostics at snapshot time. Media, source files and media_input.json are excluded.");
                         writer.WriteLine("URL queries, URL credentials, recognizable product keys and authorization/cookie headers are redacted. Review personal file paths before sharing.");
@@ -1386,7 +1386,7 @@ namespace flyoobe_upgrade
 
         private async Task extract_resources(string directory)
         {
-            string[] names = { "upgrade_worker.ps1", "upgrade_diagnostics.ps1", "hardware_policy.ps1", "system_settings.ps1", "media_inspection.ps1", "media_source.ps1", "post_upgrade.ps1", "Fido.ps1" };
+            string[] names = { "upgrade_worker.ps1", "upgrade_diagnostics.ps1", "hardware_policy.ps1", "system_settings.ps1", "media_inspection.ps1", "media_source.ps1", "post_upgrade.ps1", "languages.csv", "Fido.ps1" };
             long total = 0;
             foreach (string name in names)
             {
@@ -1463,7 +1463,7 @@ namespace flyoobe_upgrade
             var cleanup_errors = new List<Exception>();
             try
             {
-                mutex = new Mutex(false, @"Global\flyoobe_upgrade_launcher");
+                mutex = new Mutex(false, @"Global\onestep_upgrade_launcher");
                 bool abandoned = false;
                 try { acquired = mutex.WaitOne(0); }
                 catch (AbandonedMutexException) { acquired = true; abandoned = true; }
@@ -1481,7 +1481,7 @@ namespace flyoobe_upgrade
                     security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl,
                         InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
                 }
-                work_path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "flyoobe_upgrade_" + Guid.NewGuid().ToString("N"));
+                work_path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "onestep_upgrade_" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(work_path, security);
                 active_directory = work_path;
                 upgrade_program.run_directory = work_path;

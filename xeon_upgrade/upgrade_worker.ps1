@@ -1,5 +1,6 @@
 ﻿# Windows PowerShell 5.1. The worker owns the machine-wide upgrade lock.
-param([switch]$LibraryOnly, [switch]$CheckOnly, [switch]$ResolveOnly, [string]$RunDirectory = '', [string]$TargetUserSid = '', [string]$MediaInputFile = '')
+param([switch]$LibraryOnly, [switch]$CheckOnly, [switch]$ResolveOnly, [string]$RunDirectory = '', [string]$TargetUserSid = '', [string]$MediaInputFile = '',
+    [ValidateSet('workstation', 'keep')][string]$EditionChoice = 'workstation', [string]$DisplayLanguage = '')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
@@ -20,15 +21,13 @@ function Assert-OfficialUrl([string]$Value) {
     return $uri
 }
 
-function Assert-Target($Hardware, $Language, [string]$Edition, [long]$FreeBytes, [int]$Build, [bool]$NeedsMedia = $true) {
+function Assert-Target($Hardware, $Language, [string]$Edition, [long]$FreeBytes, [int]$Build, [string]$EditionChoice = 'workstation') {
     $null = Assert-HardwareProfile -Hardware $Hardware
     $null = Get-LanguageProfile -InstallLanguage $Language
-    if ($Edition -notin @('Core', 'CoreSingleLanguage', 'Professional', 'ProfessionalWorkstation')) {
-        throw [InvalidOperationException]::new("当前版本 $Edition 没有本工具支持的保留应用工作站版升级路径。")
-    }
-    if ($NeedsMedia -and $FreeBytes -lt 45GB) { throw [InvalidOperationException]::new('系统盘需要至少 45 GiB 可用空间。请释放空间后重试。') }
+    $target_edition = Get-TargetEdition $Edition $EditionChoice
+    if ($FreeBytes -lt 45GB) { throw [InvalidOperationException]::new('系统盘需要至少 45 GiB 可用空间。请释放空间后重试。') }
     if ($Build -lt 19041) { throw [InvalidOperationException]::new('需要 Windows 10 2004 或更新版本。') }
-    return [pscustomobject]@{ status = 'eligible_for_scan'; target_policy = 'latest_official_x64'; target_edition = 'ProfessionalWorkstation' }
+    return [pscustomobject]@{ status = 'eligible_for_scan'; target_policy = 'latest_official_x64'; target_edition = $target_edition }
 }
 
 function Get-SystemLanguageProfile {
@@ -39,11 +38,7 @@ function Get-SystemLanguageProfile {
     $process = Invoke-RecordedProcess 'system_language' $dism ('/English /Online /Get-Intl /LogPath:"' + $log_path + '"')
     if ($process.exit_code -ne 0) { throw [InvalidOperationException]::new("无法读取系统默认 UI 语言：$($process.exit_hex)，详见 $($process.stdout)。") }
     $culture = Get-DismField ([IO.File]::ReadAllText($process.stdout)) 'Default system UI language'
-    foreach ($language_id in @('0804', '0404', '0409', '0809')) {
-        $language = Get-LanguageProfile $language_id
-        if ($language.culture -ieq $culture) { return $language }
-    }
-    throw [PlatformNotSupportedException]::new("系统默认 UI 语言 $culture 尚无已验证媒体映射，已停止以保留应用。")
+    return Get-LanguageProfile $culture
 }
 
 function Read-MediaInput([string]$Path) {
@@ -137,7 +132,7 @@ function Get-RecordedFileHash([string]$Path) {
 function Get-TargetDisposition($Image, [string]$CurrentVersion, [string]$CurrentEdition, [string]$CurrentRelease) {
     $current = [version]$CurrentVersion; $target = [version]$Image.version
     if ($target.Major -ne 10 -or $target.Minor -ne 0 -or $target.Build -lt 22000 -or $target.Revision -lt 0 -or
-        $Image.edition -ne 'ProfessionalWorkstation' -or $Image.release -notmatch '^\d{2}H[12]$') {
+        [string]::IsNullOrWhiteSpace($Image.edition) -or $Image.release -notmatch '^\d{2}H[12]$') {
         throw [IO.InvalidDataException]::new('映像目标没有完整、有效的 Windows 11 版本证据。')
     }
     if ($CurrentEdition -eq $Image.edition -and $CurrentRelease -eq $Image.release -and
@@ -252,15 +247,15 @@ function Get-SetupFailureMessage([uint32]$Code) {
         0xC1900204L { return '不能保留现有应用和设置，已停止。' }
         0xC1900200L { return '设备未通过安装程序的系统要求检查。' }
         0xC190020EL { return '安装程序判定可用磁盘空间不足。' }
-        0xC1900215L { return '安装程序无法选定目标工作站版映像。' }
+        0xC1900215L { return '安装程序无法选定目标版本映像。' }
         default { return 'Windows 安装程序未完成请求，请查看完整安装诊断。' }
     }
 }
 
-function Get-MediaInstallationKey([string]$Root) {
+function Get-MediaInstallationKey([string]$Root, [string]$Edition) {
     $content = Get-Content -LiteralPath (Join-Path $Root 'sources/product.ini') -Raw -ErrorAction Stop
-    $key_matches = [regex]::Matches($content, '(?im)^\s*ProfessionalWorkstation\s*=\s*([A-Z0-9]{5}(?:-[A-Z0-9]{5}){4})\s*$')
-    if ($key_matches.Count -ne 1) { throw [InvalidOperationException]::new('官方媒体未提供唯一的工作站版安装选择密钥。请使用 Windows 正式版本切换流程后重试。') }
+    $key_matches = [regex]::Matches($content, '(?im)^\s*' + [regex]::Escape($Edition) + '\s*=\s*([A-Z0-9]{5}(?:-[A-Z0-9]{5}){4})\s*$')
+    if ($key_matches.Count -ne 1) { throw [InvalidOperationException]::new("官方媒体未提供唯一的 $Edition 安装选择密钥。") }
     # Microsoft's public media-selection key is not activation or proof of entitlement.
     return $key_matches[0].Groups[1].Value.ToUpperInvariant()
 }
@@ -269,10 +264,10 @@ function New-PrivateRunDirectory {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
     param([string]$Requested)
     $parent = [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData)
-    if (!$Requested) { $Requested = Join-Path $parent ('flyoobe_upgrade_' + [Guid]::NewGuid().ToString('N')) }
+    if (!$Requested) { $Requested = Join-Path $parent ('onestep_upgrade_' + [Guid]::NewGuid().ToString('N')) }
     $path = [IO.Path]::GetFullPath($Requested).TrimEnd('\', '/')
-    if ([IO.Path]::GetDirectoryName($path) -ine $parent -or [IO.Path]::GetFileName($path) -notmatch '^flyoobe_upgrade_[a-f0-9]{32}$') {
-        throw [ArgumentException]::new('The run directory must be a private Flyoobe directory directly under ProgramData.')
+    if ([IO.Path]::GetDirectoryName($path) -ine $parent -or [IO.Path]::GetFileName($path) -notmatch '^onestep_upgrade_[a-f0-9]{32}$') {
+        throw [ArgumentException]::new('The run directory must be a private run directory directly under ProgramData.')
     }
     if (!$PSCmdlet.ShouldProcess($path, 'Create private run directory')) { throw [OperationCanceledException]::new('Private directory creation was not requested.') }
     if (Test-Path -LiteralPath $path) {
@@ -302,11 +297,11 @@ function New-PrivateRunDirectory {
 
 function New-SetupHook {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
-    param([string]$UserSid, $Image)
+    param([string]$UserSid, $Image, [string]$DisplayCulture)
     if (!$PSCmdlet.ShouldProcess($script:run_directory, 'Prepare completion and rollback hooks')) { throw [OperationCanceledException]::new('Setup hook creation was not requested.') }
-    $config = [pscustomobject]@{ schema_version = 2; run_id = $script:run_state.run_id; target_release = $Image.release; target_edition = $Image.edition; target_version = $Image.version; target_culture = $Image.culture; target_user_sid = $UserSid }
+    $config = [pscustomobject]@{ schema_version = 3; run_id = $script:run_state.run_id; target_release = $Image.release; target_edition = $Image.edition; target_version = $Image.version; target_culture = $Image.culture; display_culture = $DisplayCulture; target_user_sid = $UserSid }
     $null = Write-AtomicJson (Join-Path $script:run_directory 'upgrade_config.json') $config
-    foreach ($name in @('post_upgrade.ps1', 'upgrade_diagnostics.ps1', 'hardware_policy.ps1', 'system_settings.ps1')) {
+    foreach ($name in @('post_upgrade.ps1', 'upgrade_diagnostics.ps1', 'hardware_policy.ps1', 'system_settings.ps1', 'languages.csv')) {
         $source = Join-Path $PSScriptRoot $name; $target = Join-Path $script:run_directory $name
         if ([IO.Path]::GetFullPath($source) -ine [IO.Path]::GetFullPath($target)) { Copy-Item -LiteralPath $source -Destination $target -ErrorAction Stop }
     }
@@ -335,7 +330,7 @@ function Enable-CompatibilitySetting {
     return [pscustomobject]@{ status = 'applied'; method = 'upstream_product_server'; official_hardware_support = $false }
 }
 
-function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [string]$InputFile) {
+function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [string]$InputFile, [string]$EditionSelection = 'workstation', [string]$DisplayCulture = '') {
     $mounted = $null; $handoff = $false; $keep_settings = $false
     $iso = Join-Path $script:run_directory 'windows11_official_x64.iso'
     Open-RegistryJournal (Join-Path $script:run_directory 'registry_backup.json')
@@ -348,7 +343,9 @@ function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [str
             $hardware = Get-HardwareProfile
             $script:run_state.hardware = $hardware; $script:run_state.language = $language
             $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($env:SystemRoot))
-            $null = Assert-Target $hardware $language.install_language $cv.EditionID $drive.AvailableFreeSpace ([int]$cv.CurrentBuildNumber)
+            $target = Assert-Target $hardware $language.install_language $cv.EditionID $drive.AvailableFreeSpace ([int]$cv.CurrentBuildNumber) $EditionSelection
+            $script:run_state.target_edition = $target.target_edition
+            $display = Get-DisplayLanguagePlan $language.culture $DisplayCulture $target.target_edition
             $current_release = ''
             if ($null -ne $cv.PSObject.Properties['DisplayVersion']) { $current_release = [string]$cv.DisplayVersion }
             if (@(Get-Process -ErrorAction Stop | Where-Object { $_.ProcessName -in @('setup', 'setupprep', 'setuphost') }).Count -gt 0) { throw [InvalidOperationException]::new('Windows 安装程序已在运行。') }
@@ -356,7 +353,7 @@ function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [str
                 (Test-Path 'HKLM:/SOFTWARE/Microsoft/Windows/CurrentVersion/WindowsUpdate/Auto Update/RebootRequired' -ErrorAction Stop)) { throw [InvalidOperationException]::new('系统有待完成的更新，请先重新启动后再运行。') }
             $identity = New-Object Security.Principal.SecurityIdentifier($UserSid)
             if ($identity.Value -notmatch '^S-1-(?:5-21|12-1)-[0-9]+-[0-9]+-[0-9]+-[0-9]+$' -or !(Test-Path -LiteralPath ('HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/ProfileList/' + $UserSid) -ErrorAction Stop)) { throw [InvalidOperationException]::new('无法确认原始使用者的配置文件。') }
-            return [pscustomobject]@{ current_version = "10.0.$($cv.CurrentBuildNumber).$($cv.UBR)"; current_edition = $cv.EditionID; current_release = $current_release; language = $language }
+            return [pscustomobject]@{ current_version = "10.0.$($cv.CurrentBuildNumber).$($cv.UBR)"; current_edition = $cv.EditionID; current_release = $current_release; language = $language; target_edition = $target.target_edition; display = $display }
         }
         if ($Check) { $script:run_state.status = 'check_passed'; $script:run_state.message = '设备初步检查通过；安装程序相容性尚未验证。'; return }
         $descriptor = Invoke-UpgradeStep 'resolve_catalog' '正在读取微软官网当前提供的最新 Windows 11 x64 版本…' {
@@ -364,7 +361,7 @@ function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [str
             $script:run_state.media = $media
             return $media
         }
-        $script:run_state.message = "已确认官网当前提供 Windows 11 $($descriptor.release)，目标为专业工作站版，语言 $($descriptor.culture)。"
+        $script:run_state.message = "已确认官网当前提供 Windows 11 $($descriptor.release)，目标版本 $($preflight.target_edition)，语言 $($descriptor.culture)。"
         Write-UpgradeProgress -Force
         $source = Invoke-UpgradeStep 'resolve_media' '正在解析本次系统映像来源…' {
             if ($input_media.mode -eq 'local_iso') { return [pscustomobject]@{ mode = 'local_iso'; value = $input_media.value } }
@@ -383,28 +380,28 @@ function Invoke-Upgrade([switch]$Check, [switch]$Resolve, [string]$UserSid, [str
             return [pscustomobject]@{ status = 'verified'; sha256 = $actual }
         }
         $mounted = Invoke-UpgradeStep 'mount_iso' '正在挂载并检查官方安装文件…' { Mount-DiskImage -ImagePath $iso -PassThru -ErrorAction Stop }
-        $media_info = Invoke-UpgradeStep 'inspect_image' '正在确认映像实际版本、专业工作站版、语言与签名…' {
+        $media_info = Invoke-UpgradeStep 'inspect_image' '正在确认映像实际版本、语言与签名…' {
             $volumes = @($mounted | Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter })
             if ($volumes.Count -ne 1) { throw [InvalidOperationException]::new('无法确定唯一的 ISO 挂载卷。') }
             $root = "$($volumes[0].DriveLetter):\"
             $null = Assert-MicrosoftSignature (Join-Path $root 'setup.exe')
             $null = Assert-MicrosoftSignature (Join-Path $root 'sources/setupprep.exe')
             $cleanup_before = $script:run_state.cleanup_errors.Count
-            $image = Get-WorkstationImage $root $preflight.language $descriptor
+            $image = Get-EditionImage $root $preflight.language $descriptor $preflight.target_edition
             if ($script:run_state.cleanup_errors.Count -gt $cleanup_before) { throw [InvalidOperationException]::new('映像检查的清理未完整完成，已停止安装。') }
             $script:run_state.media | Add-Member -NotePropertyName image -NotePropertyValue $image
-            return [pscustomobject]@{ root = $root; image = $image; key = Get-MediaInstallationKey $root }
+            return [pscustomobject]@{ root = $root; image = $image; key = Get-MediaInstallationKey $root $preflight.target_edition }
         }
         $disposition = Get-TargetDisposition $media_info.image $preflight.current_version $preflight.current_edition $preflight.current_release
-        $null = New-SetupHook $UserSid $media_info.image
+        $null = New-SetupHook $UserSid $media_info.image $preflight.display.display_culture
         if ($disposition -eq 'already_current') {
             $null = Invoke-UpgradeStep 'apply_current_settings' '已确认系统符合本次官方目标，正在套用可还原设置…' { Invoke-DefaultOptimization $script:run_state.hardware $UserSid }
             $keep_settings = $true
-            $script:run_state.status = 'already_current'; $script:run_state.message = "当前已符合 Windows 11 $($descriptor.release) 专业工作站版；设置已处理，无需重新安装。"
+            $script:run_state.status = 'already_current'; $script:run_state.message = "当前已符合 Windows 11 $($descriptor.release)；设置已处理，无需重新安装。"
             return
         }
         $setup = Join-Path $media_info.root 'setup.exe'; $bypass = $false
-        $scan = Invoke-UpgradeStep 'compatibility_scan' '正在检查应用、驱动和工作站版迁移条件…' {
+        $scan = Invoke-UpgradeStep 'compatibility_scan' '正在检查应用、驱动和版本迁移条件…' {
             Invoke-RecordedProcess 'native_scan' $setup (Get-SetupArgument -Scan -ImageIndex $media_info.image.image_index -ProductKey $media_info.key -DiagnosticPath $script:run_directory)
         }
         Copy-SetupDiagnostic 'native_scan'
@@ -459,11 +456,11 @@ if (!$LibraryOnly) {
         if ($CheckOnly) { $operation = 'check' } elseif ($ResolveOnly) { $operation = 'resolve' }
         Initialize-RunState $directory $operation
         $initialized = $true
-        $guard = New-Object Threading.Mutex($false, 'Global\flyoobe_upgrade_worker')
+        $guard = New-Object Threading.Mutex($false, 'Global\onestep_upgrade_worker')
         try { $acquired = $guard.WaitOne(0) }
         catch [Threading.AbandonedMutexException] { $acquired = $true; Add-CleanupError $_ 'abandoned_worker_mutex' }
-        if (!$acquired) { throw [InvalidOperationException]::new('已有另一个 Flyoobe 升级或恢复任务正在运行。') }
-        Invoke-Upgrade -Check:$CheckOnly -Resolve:$ResolveOnly -UserSid $TargetUserSid -InputFile $MediaInputFile
+        if (!$acquired) { throw [InvalidOperationException]::new('已有另一个升级或恢复任务正在运行。') }
+        Invoke-Upgrade -Check:$CheckOnly -Resolve:$ResolveOnly -UserSid $TargetUserSid -InputFile $MediaInputFile -EditionSelection $EditionChoice -DisplayCulture $DisplayLanguage
         $exit_code = 0
     } catch {
         if ($initialized -and $script:run_state.status -ne 'failed') { Write-RunFailure $_ }

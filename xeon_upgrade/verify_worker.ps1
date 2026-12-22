@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/upgrade_worker.ps1" -LibraryOnly
 
 $script:worker_checks = 0
-$script:worker_fixture_root = Join-Path ([IO.Path]::GetTempPath()) ('flyoobe_worker_' + [Guid]::NewGuid().ToString('N'))
+$script:worker_fixture_root = Join-Path ([IO.Path]::GetTempPath()) ('onestep_worker_' + [Guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($script:worker_fixture_root)
 $saved_console_error = [Console]::Error
 $captured_error = New-Object IO.StringWriter
@@ -47,12 +47,12 @@ function Initialize-DownloadFixture([string]$Name) {
     $script:download_destination = Join-Path $directory 'fixture.iso'
 }
 
-if ($null -eq ('flyoobe_verification.failing_write_stream' -as [type])) {
+if ($null -eq ('onestep_verification.failing_write_stream' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.IO;
 using System.Net;
-namespace flyoobe_verification
+namespace onestep_verification
 {
     public sealed class failing_write_stream : MemoryStream
     {
@@ -111,7 +111,11 @@ try {
     $null = Get-WorkerFailure { Assert-Target $hardware '0804' Professional 44GB 19045 } '45 GiB'
     $null = Get-WorkerFailure { Assert-Target $hardware '0804' Professional 50GB 18363 } 'Windows 10 2004'
     Assert-WorkerCondition ((Assert-Target $hardware '0804' Professional 50GB 28000).status -eq 'eligible_for_scan') 'A fixed build cap blocked dynamic target inspection.'
-    $null = Get-WorkerFailure { Assert-Target $hardware '0804' Enterprise 50GB 19045 }
+    $null = Get-WorkerFailure { Assert-Target $hardware '0804' Enterprise 50GB 19045 } 'edition.source'
+    foreach ($edition in @('Core', 'CoreSingleLanguage', 'Professional', 'ProfessionalWorkstation')) {
+        Assert-WorkerCondition ((Assert-Target $hardware '0411' $edition 50GB 19045 keep).target_edition -ceq $edition) "Keeping the edition changed $edition."
+        Assert-WorkerCondition ((Assert-Target $hardware '0411' $edition 50GB 19045).target_edition -ceq 'ProfessionalWorkstation') "The default target changed for $edition."
+    }
 
     $official_url = [uri]'https://software.download.prss.microsoft.com/fixture.iso'
     Assert-WorkerCondition ((Assert-OfficialUrl $official_url.AbsoluteUri).Host -eq $official_url.Host) 'Official CDN URL was rejected.'
@@ -140,11 +144,11 @@ try {
     $null = [IO.Directory]::CreateDirectory((Join-Path $media_root 'sources'))
     $product_file = Join-Path $media_root 'sources/product.ini'
     [IO.File]::WriteAllText($product_file, "[cmi]`r`nProfessional=FFFFF-GGGGG-HHHHH-IIIII-JJJJJ`r`nProfessionalWorkstation=$selection_key`r`nProfessionalWorkstationN=KKKKK-LLLLL-MMMMM-NNNNN-OOOOO`r`n")
-    Assert-WorkerCondition ((Get-MediaInstallationKey $media_root) -ceq $selection_key) 'Media key resolver selected an adjacent Pro or N edition.'
+    Assert-WorkerCondition ((Get-MediaInstallationKey $media_root ProfessionalWorkstation) -ceq $selection_key -and (Get-MediaInstallationKey $media_root Professional) -ceq 'FFFFF-GGGGG-HHHHH-IIIII-JJJJJ') 'Media key resolver selected an adjacent Pro or N edition.'
     [IO.File]::AppendAllText($product_file, "ProfessionalWorkstation=$selection_key`r`n")
-    $null = Get-WorkerFailure { Get-MediaInstallationKey $media_root }
+    $null = Get-WorkerFailure { Get-MediaInstallationKey $media_root ProfessionalWorkstation }
     [IO.File]::WriteAllText($product_file, "Professional=FFFFF-GGGGG-HHHHH-IIIII-JJJJJ`r`n")
-    $null = Get-WorkerFailure { Get-MediaInstallationKey $media_root }
+    $null = Get-WorkerFailure { Get-MediaInstallationKey $media_root ProfessionalWorkstation }
 
     Initialize-DownloadFixture 'stream_measurement'
     $input_stream = New-Object IO.MemoryStream(,[byte[]](1, 2, 3, 4, 5))
@@ -167,7 +171,7 @@ try {
         $timeout = Get-WorkerFailure { Copy-IsoStream $input_stream $output_stream 0 5 $expired 6>$null }
         Assert-WorkerCondition ($timeout.Exception -is [TimeoutException] -and $output_stream.Length -eq 0) 'Expired transfer continued writing.'
         $input_stream.Position = 0
-        $broken_output = New-Object flyoobe_verification.failing_write_stream
+        $broken_output = New-Object onestep_verification.failing_write_stream
         try {
             $disk_error = Get-WorkerFailure { Copy-IsoStream $input_stream $broken_output 0 5 $clock 6>$null } 'injected_stream_disk_failure'
             Assert-WorkerCondition (Test-ExceptionIdentity $disk_error $broken_output.failure) 'Stream write lost the original disk exception.'
@@ -184,7 +188,9 @@ try {
     $received = @(Invoke-Download $official_url $script:download_destination 6>$null)
     Assert-WorkerCondition ($script:attempt_count -eq 3 -and ($script:retry_delays -join ',') -ceq '3,6') 'Transient download retry count/backoff changed.'
     Assert-WorkerCondition ($received.Count -eq 1 -and [object]::ReferenceEquals($received[0], $script:success_result)) 'Download did not propagate its actual successful result.'
-    $recorded_errors = @([IO.File]::ReadAllText((Join-Path $script:run_directory 'download_errors.json')) | ConvertFrom-Json)
+    # Windows PowerShell 5.1 emits a JSON array as one object in a pipeline; assign it first.
+    $recorded_json = [IO.File]::ReadAllText((Join-Path $script:run_directory 'download_errors.json')) | ConvertFrom-Json
+    $recorded_errors = @($recorded_json)
     Assert-WorkerCondition ($recorded_errors.Count -eq 2 -and $recorded_errors[0].error.message -eq 'partial_transfer_first' -and $recorded_errors[1].error.message -eq 'timeout_second') 'Successful retry erased earlier transfer failures.'
 
     Initialize-DownloadFixture 'exhausted_transfer'
@@ -197,7 +203,8 @@ try {
     $exhausted = Get-WorkerFailure { Invoke-Download $official_url $script:download_destination 6>$null } 'transport_attempt_3'
     Assert-WorkerCondition ($script:attempt_count -eq 3 -and ($script:retry_delays -join ',') -ceq '3,6') 'Exhausted transfer exceeded its retry budget.'
     Assert-WorkerCondition (Test-ExceptionIdentity $exhausted $script:attempt_exceptions[2]) 'Retry exhaustion replaced the final exception object with a synthesized message.'
-    $recorded_errors = @([IO.File]::ReadAllText((Join-Path $script:run_directory 'download_errors.json')) | ConvertFrom-Json)
+    $recorded_json = [IO.File]::ReadAllText((Join-Path $script:run_directory 'download_errors.json')) | ConvertFrom-Json
+    $recorded_errors = @($recorded_json)
     Assert-WorkerCondition ($recorded_errors.Count -eq 3) 'One or more failed transfer attempts were not persisted.'
     foreach ($attempt_error in $recorded_errors) {
         Assert-WorkerCondition ($attempt_error.error.exception_text -like ('*underlying_socket_cause_' + $attempt_error.attempt + '*') -and $attempt_error.error.hresult -match '^0x[0-9A-F]{8}$' -and ![string]::IsNullOrWhiteSpace($attempt_error.error.position)) 'An attempt lost its nested cause, HRESULT or source location.'
@@ -216,7 +223,7 @@ try {
     }
 
     Initialize-DownloadFixture 'http_forbidden_with_cleanup_failure'
-    $script:http_response = [flyoobe_verification.download_fixture_response]::new(403, $true)
+    $script:http_response = [onestep_verification.download_fixture_response]::new(403, $true)
     $script:permanent_exception = [Net.WebException]::new('http_forbidden', $null, [Net.WebExceptionStatus]::ProtocolError, $script:http_response)
     $script:receive_behavior = { throw $script:permanent_exception }
     $forbidden = Get-WorkerFailure { Invoke-Download $official_url $script:download_destination 6>$null } 'http_forbidden'

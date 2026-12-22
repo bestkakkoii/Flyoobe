@@ -3,7 +3,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/upgrade_worker.ps1" -LibraryOnly
 $script:progress_checks = 0
-$script:progress_fixture_root = Join-Path ([IO.Path]::GetTempPath()) ('flyoobe_progress_' + [Guid]::NewGuid().ToString('N'))
+$script:progress_fixture_root = Join-Path ([IO.Path]::GetTempPath()) ('onestep_progress_' + [Guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($script:progress_fixture_root)
 $original_atomic_writer = (Get-Item -LiteralPath Function:Write-AtomicJson).ScriptBlock
 $original_native_reader = (Get-Item -LiteralPath Function:Read-NativeProgress).ScriptBlock
@@ -29,7 +29,7 @@ function Initialize-ProgressFixture([string]$Stage) {
     $script:fail_progress_write = $false; $script:progress_write_attempts = 0
     $script:fail_native_read = $false; $script:native_read_calls = 0
     $script:progress_action_calls = 0; $script:fake_exit_code = 0; $script:progress_fake_process = $null
-    $directory = Join-Path $script:progress_fixture_root ('flyoobe_upgrade_' + [Guid]::NewGuid().ToString('N'))
+    $directory = Join-Path $script:progress_fixture_root ('onestep_upgrade_' + [Guid]::NewGuid().ToString('N'))
     $null = [IO.Directory]::CreateDirectory($directory)
     Initialize-RunState $directory 'verification'
     $script:run_state.stage = $Stage
@@ -81,6 +81,7 @@ try {
 
     Initialize-ProgressFixture 'download'
     $script:run_state.media = [pscustomobject]@{ release = '27H2'; culture = 'zh-TW'; image = [pscustomobject]@{ version = '10.0.27000.10' } }
+    $script:run_state.target_edition = 'Core'
     $script:run_state.steps += [pscustomobject]@{ operation = 'resolve_catalog'; status = 'succeeded'; started_utc = '2026-01-01T00:00:00Z'; ended_utc = '2026-01-01T00:00:01Z' }
     $signed_url = 'https://software.download.prss.microsoft.com/fixture/windows11.iso?token=fixture_secret&expires=1'
     Write-UpgradeProgress -Kind bytes -CompletedBytes 25 -TotalBytes 100 -BytesPerSecond 10 -EtaSeconds 7.5 -Attempt 2 -MaxAttempts 3 -Activity 'download' -Message $signed_url -Force 6>$null
@@ -89,7 +90,7 @@ try {
     Assert-ProgressCondition ($snapshot.stage -eq 'download' -and $snapshot.status -eq 'running' -and $snapshot.elapsed_seconds -ge 0 -and $snapshot.steps[0].status -eq 'succeeded') 'Progress lost its stage, elapsed time or completed step'
     Assert-ProgressCondition ($snapshot.progress.kind -eq 'bytes' -and $snapshot.progress.completed_bytes -eq 25 -and $snapshot.progress.total_bytes -eq 100 -and $snapshot.progress.percent -eq 25) 'Observed byte counters were not mapped to stage progress'
     Assert-ProgressCondition ($snapshot.progress.bytes_per_second -eq 10 -and $snapshot.progress.eta_seconds -eq 7.5 -and $snapshot.progress.attempt -eq 2 -and $snapshot.progress.max_attempts -eq 3) 'Measured transfer/retry context was lost'
-    Assert-ProgressCondition ($snapshot.target.release -eq '27H2' -and $snapshot.target.version -eq '10.0.27000.10' -and $snapshot.target.culture -eq 'zh-TW' -and $snapshot.target.edition -eq 'ProfessionalWorkstation') 'Progress invented or lost its captured target'
+    Assert-ProgressCondition ($snapshot.target.release -eq '27H2' -and $snapshot.target.version -eq '10.0.27000.10' -and $snapshot.target.culture -eq 'zh-TW' -and $snapshot.target.edition -eq 'Core') 'Progress invented or lost its captured target'
     Assert-ProgressCondition (!$snapshot.message.Contains('fixture_secret') -and $snapshot.message.Contains('?[redacted]')) 'A signed URL query escaped progress redaction'
     Write-UpgradeProgress -Kind indeterminate -CompletedBytes 50 -TotalBytes 100 -Percent 50 -BytesPerSecond 10 -EtaSeconds 5 -Force 6>$null
     $unknown = $script:run_state.progress
@@ -175,7 +176,7 @@ try {
     $null = Write-AtomicJson $foreign_path $input_value
     Assert-ProgressFailure { Read-MediaInput $foreign_path } 'Media input outside the exact private input path was accepted'
     foreach ($case in @(
-        @('run_id', ('flyoobe_upgrade_' + [Guid]::NewGuid().ToString('N'))), @('schema_version', 2), @('mode', 'unknown'),
+        @('run_id', ('onestep_upgrade_' + [Guid]::NewGuid().ToString('N'))), @('schema_version', 2), @('mode', 'unknown'),
         @('value', 'https://example.com/windows11.iso'), @('value', 'http://software.download.prss.microsoft.com/windows11.iso'),
         @('value', 'https://user@software.download.prss.microsoft.com/windows11.iso')
     )) {

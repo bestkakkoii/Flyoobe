@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/hardware_policy.ps1"
 . "$PSScriptRoot/system_settings.ps1"
 
-function Assert-PostUpgradeConfiguration($Configuration, [string]$ExpectedRunId, [switch]$Recovery) {
+function Assert-PostUpgradeConfiguration($Configuration, [string]$ExpectedRunId) {
     if ($null -eq $Configuration) { throw [IO.InvalidDataException]::new('The hook configuration is missing.') }
     foreach ($name in @('run_id', 'target_release', 'target_edition', 'target_user_sid')) {
         $property = $Configuration.PSObject.Properties[$name]
@@ -14,8 +14,8 @@ function Assert-PostUpgradeConfiguration($Configuration, [string]$ExpectedRunId,
             throw [IO.InvalidDataException]::new("The hook configuration has no valid '$name' field.")
         }
     }
-    if ($ExpectedRunId -cnotmatch '^flyoobe_upgrade_[a-f0-9]{32}\z' -or $Configuration.run_id -cne $ExpectedRunId -or
-        $Configuration.target_edition -cne 'ProfessionalWorkstation' -or
+    if ($ExpectedRunId -cnotmatch '^onestep_upgrade_[a-f0-9]{32}\z' -or $Configuration.run_id -cne $ExpectedRunId -or
+        $Configuration.target_edition -cnotin @('Core', 'CoreSingleLanguage', 'Professional', 'ProfessionalWorkstation') -or
         $Configuration.target_user_sid -cnotmatch '^S-1-(?:5-21|12-1)-[0-9]+-[0-9]+-[0-9]+-[0-9]+\z') {
         throw [IO.InvalidDataException]::new('The hook configuration does not match this run, edition or originating user.')
     }
@@ -23,15 +23,8 @@ function Assert-PostUpgradeConfiguration($Configuration, [string]$ExpectedRunId,
     if ($null -eq $schema -or ($schema.Value -isnot [int] -and $schema.Value -isnot [long])) {
         throw [IO.InvalidDataException]::new('The hook configuration has no integer schema_version.')
     }
-    if ($schema.Value -eq 1) {
-        # Previously emitted 0.2 recovery files have no inspected target version.
-        if (!$Recovery -or $Configuration.target_release -cne '26H2') {
-            throw [IO.InvalidDataException]::new('Schema 1 is supported only for rollback or settings restoration of the original 26H2 run; it cannot confirm a completed upgrade.')
-        }
-        return $Configuration
-    }
-    if ($schema.Value -ne 2) { throw [IO.InvalidDataException]::new("Unsupported hook configuration schema: $($schema.Value).") }
-    foreach ($name in @('target_version', 'target_culture')) {
+    if ($schema.Value -ne 3) { throw [IO.InvalidDataException]::new("Unsupported hook configuration schema: $($schema.Value).") }
+    foreach ($name in @('target_version', 'target_culture', 'display_culture')) {
         $property = $Configuration.PSObject.Properties[$name]
         if ($null -eq $property -or $property.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($property.Value)) {
             throw [IO.InvalidDataException]::new("The hook configuration has no valid '$name' field.")
@@ -79,7 +72,7 @@ function Get-InstalledTarget($Configuration, $CurrentVersion) {
 
 function Invoke-PostUpgrade($Configuration, [switch]$UndoUpgrade, [switch]$UndoSettings) {
     if ($UndoUpgrade -and $UndoSettings) { throw [ArgumentException]::new('UndoUpgrade and UndoSettings are mutually exclusive.') }
-    $null = Assert-PostUpgradeConfiguration $Configuration $script:run_state.run_id -Recovery:($UndoUpgrade -or $UndoSettings)
+    $null = Assert-PostUpgradeConfiguration $Configuration $script:run_state.run_id
     Open-RegistryJournal (Join-Path $script:run_directory 'registry_backup.json') -RequireExisting
     if ($UndoUpgrade -or $UndoSettings) {
         $user_root = $null
@@ -111,7 +104,7 @@ function Invoke-PostUpgrade($Configuration, [switch]$UndoUpgrade, [switch]$UndoS
     $null = Invoke-UpgradeStep 'apply_default_settings' '正在套用可还原的一般使用设置…' { Invoke-DefaultOptimization $script:run_state.hardware $Configuration.target_user_sid }
     if ($script:run_state.cleanup_errors.Count -gt 0) { throw [InvalidOperationException]::new('设置已处理，但部分资源未能正常清理，请查看诊断。') }
     $script:run_state.status = 'completed'
-    $script:run_state.message = "已确认 Windows 11 $($Configuration.target_release) 专业工作站版及本次设置；Windows 启用状态由现有授权处理。"
+    $script:run_state.message = "已确认 Windows 11 $($Configuration.target_release) $($Configuration.target_edition) 及本次设置；Windows 启用状态由现有授权处理。"
 }
 
 if (!$LibraryOnly) {
@@ -122,16 +115,16 @@ if (!$LibraryOnly) {
         $principal = New-Object Security.Principal.WindowsPrincipal($identity)
         if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw [UnauthorizedAccessException]::new('需要管理员权限。') }
         $directory = [IO.Path]::GetFullPath($RunDirectory).TrimEnd('\', '/')
-        if ([IO.Path]::GetFileName($directory) -notmatch '^flyoobe_upgrade_[a-f0-9]{32}$' -or
+        if ([IO.Path]::GetFileName($directory) -notmatch '^onestep_upgrade_[a-f0-9]{32}$' -or
             [IO.Path]::GetDirectoryName($directory) -ine [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData)) {
-            throw [ArgumentException]::new('Invalid Flyoobe run directory.')
+            throw [ArgumentException]::new('Invalid run directory.')
         }
         $config = Get-Content -LiteralPath (Join-Path $directory 'upgrade_config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-        $null = Assert-PostUpgradeConfiguration $config ([IO.Path]::GetFileName($directory)) -Recovery:($Rollback -or $RestoreSettings)
+        $null = Assert-PostUpgradeConfiguration $config ([IO.Path]::GetFileName($directory))
         $operation = 'post_upgrade'; $result_name = 'post_upgrade_result.json'
         if ($Rollback) { $operation = 'rollback'; $result_name = 'rollback_result.json' }
         elseif ($RestoreSettings) { $operation = 'restore_settings'; $result_name = 'restore_result.json' }
-        $guard = New-Object Threading.Mutex($false, 'Global\flyoobe_upgrade_worker')
+        $guard = New-Object Threading.Mutex($false, 'Global\onestep_upgrade_worker')
         $abandoned = $null
         try { $acquired = $guard.WaitOne(0) } catch [Threading.AbandonedMutexException] { $acquired = $true; $abandoned = $_ }
         if (!$acquired) { throw [InvalidOperationException]::new('另一个升级或恢复任务仍在运行。') }

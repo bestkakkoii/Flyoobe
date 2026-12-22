@@ -66,7 +66,7 @@ Assert-True ($captured.release -eq '25H2' -and $captured.sha256 -ceq ('A' * 64))
 $descriptor.release = '26H2'
 Assert-True ($captured.release -eq '25H2') 'The captured target changed after the source object was modified'
 $descriptor.release = '25H2'
-Assert-ActionFailure { Get-WorkstationImage 'missing_fixture_media' $language } 'Missing descriptor did not fail before native work' 'Descriptor'
+Assert-ActionFailure { Get-EditionImage 'missing_fixture_media' $language } 'Missing descriptor did not fail before native work' 'Descriptor'
 foreach ($case in @(
     @('release', 'latest', 'release'), @('release', "25H2`n", 'release'),
     @('culture', 'en-US', 'culture'), @('architecture', 'arm64', 'architecture'),
@@ -83,6 +83,11 @@ $version_info = [pscustomobject]@{
 }
 $inspected = Get-InspectedImageTarget $captured $version_info
 Assert-True ($inspected.release -eq '25H2' -and $inspected.version -eq '10.0.26200.1000' -and $inspected.culture -eq 'zh-TW' -and $inspected.architecture -eq 'x64') 'The actual complete image version was not preserved'
+$kept = Get-CapturedMediaTarget $language $descriptor Core
+$home_image = $version_info.PSObject.Copy(); $home_image.EditionID = 'Core'
+Assert-True ((Get-InspectedImageTarget $kept $home_image).edition -ceq 'Core') 'A kept Home edition was not accepted from the image'
+Assert-ActionFailure { Get-InspectedImageTarget $kept $version_info } 'A kept Home edition accepted a Workstations image'
+Assert-ActionFailure { Get-CapturedMediaTarget $language $descriptor Enterprise } 'An unsupported target edition was accepted'
 $future_descriptor = $descriptor.PSObject.Copy(); $future_descriptor.release = '27H2'
 $future_image = $version_info.PSObject.Copy(); $future_image.DisplayVersion = '27H2'; $future_image.CurrentBuildNumber = '27000'
 $future = Get-InspectedImageTarget (Get-CapturedMediaTarget $language $future_descriptor) $future_image

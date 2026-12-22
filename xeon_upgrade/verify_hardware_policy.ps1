@@ -29,7 +29,7 @@ $null = [Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot/hardwa
 Assert-PolicyCondition ($parse_errors.Count -eq 0) 'Hardware policy has syntax errors.'
 # Compiles the exact embedded C# source without invoking any Windows entry point.
 Assert-PolicyCondition (Initialize-HardwareProbe) 'Hardware interop source did not compile.'
-$power_type = [flyoobe_upgrade.hardware_probe].GetNestedType('power_capabilities', [Reflection.BindingFlags]::NonPublic)
+$power_type = [onestep_upgrade.hardware_probe].GetNestedType('power_capabilities', [Reflection.BindingFlags]::NonPublic)
 $size_of_type = [Runtime.InteropServices.Marshal].GetMethod('SizeOf', [type[]]@([Type]))
 Assert-PolicyCondition ($size_of_type.Invoke($null, @($power_type)) -eq 76) 'SYSTEM_POWER_CAPABILITIES native layout is incorrect.'
 Assert-PolicyCondition ([Runtime.InteropServices.Marshal]::OffsetOf($power_type, 'aoac').ToInt32() -eq 20) 'Modern Standby field has an incorrect native offset.'
@@ -88,7 +88,20 @@ foreach ($expected in $languages) {
     $language = Get-LanguageProfile $expected[0]
     Assert-PolicyCondition ($language.culture -eq $expected[1] -and $language.fido_language -eq $expected[2] -and $language.hash_label -eq $expected[3]) "Official media mapping is wrong for $($expected[0])."
 }
-foreach ($unknown in @('0411', '040C', 'zh-TW', '409', '0x0409')) {
+$catalog = @(Get-LanguageCatalog)
+Assert-PolicyCondition ($catalog.Count -eq 38) 'The catalogue does not hold the 38 languages of the Windows 11 page.'
+foreach ($column in @('lcid', 'culture', 'sku_name', 'hash_label', 'own_name')) {
+    Assert-PolicyCondition (@($catalog.$column | Where-Object { $_ } | Sort-Object -Unique).Count -eq 38) "Language column $column is empty or repeated."
+}
+foreach ($row in $catalog) {
+    Assert-PolicyCondition ((Get-LanguageProfile $row.lcid).culture -ceq $row.culture -and (Get-LanguageProfile $row.culture).install_language -ceq $row.lcid) "$($row.culture) does not resolve both ways."
+}
+Assert-PolicyCondition ((Get-LanguageProfile 'zh-HK').culture -eq 'zh-TW' -and (Get-LanguageProfile 'sr-Latn-CS').culture -eq 'sr-Latn-RS') 'A retired culture lost its successor.'
+$plan = Get-DisplayLanguagePlan 'zh-TW' 'ja-JP' 'ProfessionalWorkstation'
+Assert-PolicyCondition ($plan.media_culture -eq 'zh-TW' -and $plan.display_culture -eq 'ja-JP' -and $plan.add_language) 'Another display language changed the media language.'
+Assert-PolicyCondition (!(Get-DisplayLanguagePlan 'zh-TW' '' 'Core').add_language -and !(Get-DisplayLanguagePlan 'zh-TW' 'zh-TW' 'CoreSingleLanguage').add_language) 'The present language asked for a language pack.'
+Assert-PolicyFailure { Get-DisplayLanguagePlan 'zh-TW' 'ja-JP' 'CoreSingleLanguage' } 'language.single_language_edition'
+foreach ($unknown in @('0436', 'af-ZA', '409', '0x0409')) {
     Assert-PolicyFailure { Get-LanguageProfile $unknown } 'language.install_language'
 }
 

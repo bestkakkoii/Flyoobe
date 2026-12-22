@@ -154,7 +154,7 @@ function Get-UserRegistryRoot([string]$Sid) {
     }
     $hive = Join-Path $profile_path 'NTUSER.DAT'
     if (!(Test-Path -LiteralPath $hive -PathType Leaf -ErrorAction Stop)) { throw [IO.FileNotFoundException]::new('The originating user profile hive is unavailable.', $hive) }
-    $mount_name = 'flyoobe_' + [Guid]::NewGuid().ToString('N')
+    $mount_name = 'onestep_' + [Guid]::NewGuid().ToString('N')
     $reg = Join-Path $env:SystemRoot 'System32/reg.exe'
     $process = Invoke-RecordedProcess 'load_user_hive' $reg ('load "HKU\' + $mount_name + '" "' + $hive + '"')
     if ($process.exit_code -ne 0) { throw [InvalidOperationException]::new("User hive load failed: $($process.exit_hex); see $($process.stderr).") }

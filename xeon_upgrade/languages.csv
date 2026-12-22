@@ -1,0 +1,39 @@
+lcid,culture,sku_name,hash_label,own_name
+0401,ar-SA,Arabic,Arabic 64-bit,العربية
+0402,bg-BG,Bulgarian,Bulgarian 64-bit,Български
+0405,cs-CZ,Czech,Czech 64-bit,Čeština
+0406,da-DK,Danish,Danish 64-bit,Dansk
+0407,de-DE,German,German 64-bit,Deutsch
+0408,el-GR,Greek,Greek 64-bit,Ελληνικά
+0809,en-GB,English International,English International 64-bit,English (United Kingdom)
+0409,en-US,English,English 64-bit,English (United States)
+0C0A,es-ES,Spanish,Spanish 64-bit,Español (España)
+080A,es-MX,Spanish (Mexico),Spanish (Mexico) 64-bit,Español (México)
+0425,et-EE,Estonian,Estonian 64-bit,Eesti
+040B,fi-FI,Finnish,Finnish 64-bit,Suomi
+0C0C,fr-CA,French Canadian,French Canadian 64-bit,Français (Canada)
+040C,fr-FR,French,French 64-bit,Français (France)
+040D,he-IL,Hebrew,Hebrew 64-bit,עברית
+041A,hr-HR,Croatian,Croatian 64-bit,Hrvatski
+040E,hu-HU,Hungarian,Hungarian 64-bit,Magyar
+0410,it-IT,Italian,Italian 64-bit,Italiano
+0411,ja-JP,Japanese,Japanese 64-bit,日本語
+0412,ko-KR,Korean,Korean 64-bit,한국어
+0427,lt-LT,Lithuanian,Lithuanian 64-bit,Lietuvių
+0426,lv-LV,Latvian,Latvian 64-bit,Latviešu
+0414,nb-NO,Norwegian,Norwegian 64-bit,Norsk bokmål
+0413,nl-NL,Dutch,Dutch 64-bit,Nederlands
+0415,pl-PL,Polish,Polish 64-bit,Polski
+0416,pt-BR,Brazilian Portuguese,Brazilian Portuguese 64-bit,Português (Brasil)
+0816,pt-PT,Portuguese,Portuguese 64-bit,Português (Portugal)
+0418,ro-RO,Romanian,Romanian 64-bit,Română
+0419,ru-RU,Russian,Russian 64-bit,Русский
+041B,sk-SK,Slovak,Slovak 64-bit,Slovenčina
+0424,sl-SI,Slovenian,Slovenian 64-bit,Slovenščina
+241A,sr-Latn-RS,Serbian Latin,Serbian Latin 64-bit,Srpski (latinica)
+041D,sv-SE,Swedish,Swedish 64-bit,Svenska
+041E,th-TH,Thai,Thai 64-bit,ไทย
+041F,tr-TR,Turkish,Turkish 64-bit,Türkçe
+0422,uk-UA,Ukrainian,Ukrainian 64-bit,Українська
+0804,zh-CN,Chinese (Simplified),Chinese Simplified 64-bit,简体中文
+0404,zh-TW,Chinese (Traditional),Chinese Traditional 64-bit,繁體中文

@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/system_settings.ps1"
 
 $script:state_checks = 0
-$script:state_fixture_root = Join-Path ([IO.Path]::GetTempPath()) ('flyoobe_state_' + [Guid]::NewGuid().ToString('N'))
+$script:state_fixture_root = Join-Path ([IO.Path]::GetTempPath()) ('onestep_state_' + [Guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($script:state_fixture_root)
 $saved_console_error = [Console]::Error
 $captured_error = New-Object IO.StringWriter

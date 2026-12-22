@@ -8,16 +8,19 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <WarningLevel>9999</WarningLevel>
     <PlatformTarget>x64</PlatformTarget>
-    <AssemblyName>flyoobe_upgrade</AssemblyName>
+    <AssemblyName>onestep_upgrade</AssemblyName>
     <Version>0.3.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <DebugType>none</DebugType>
+    <!-- An output directory outside the project must not make old obj files compile again. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
     <Deterministic>true</Deterministic>
     <PathMap>$(MSBuildProjectDirectory)=/src/xeon_upgrade</PathMap>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="upgrade_worker.ps1" LogicalName="upgrade_worker.ps1" />
     <EmbeddedResource Include="upgrade_diagnostics.ps1" LogicalName="upgrade_diagnostics.ps1" />
+    <EmbeddedResource Include="languages.csv" LogicalName="languages.csv" />
     <EmbeddedResource Include="hardware_policy.ps1" LogicalName="hardware_policy.ps1" />
     <EmbeddedResource Include="system_settings.ps1" LogicalName="system_settings.ps1" />
     <EmbeddedResource Include="media_source.ps1" LogicalName="media_source.ps1" />

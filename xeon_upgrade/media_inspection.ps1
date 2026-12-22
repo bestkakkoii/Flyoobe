@@ -90,7 +90,8 @@ function Invoke-MediaDism([string]$Executable, [string]$Operation, [string]$Argu
     return $result
 }
 
-function Get-CapturedMediaTarget($Language, $Descriptor) {
+function Get-CapturedMediaTarget($Language, $Descriptor, [string]$Edition = 'ProfessionalWorkstation') {
+    if ($Edition -notin @('Core', 'CoreSingleLanguage', 'Professional', 'ProfessionalWorkstation')) { throw [ArgumentException]::new("Unsupported target edition: $Edition.") }
     if ($null -eq $Descriptor) { throw [ArgumentNullException]::new('Descriptor', 'Image inspection requires the official media descriptor captured for this run.') }
     foreach ($name in @('release', 'culture', 'architecture', 'sha256')) {
         $property = $Descriptor.PSObject.Properties[$name]
@@ -104,7 +105,7 @@ function Get-CapturedMediaTarget($Language, $Descriptor) {
     if ($null -eq $Language -or $null -eq $Language.PSObject.Properties['culture'] -or
         $Language.culture -isnot [string] -or $Language.culture -notmatch '^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})+\z' -or
         $Descriptor.culture -ine $Language.culture) { throw [IO.InvalidDataException]::new('The captured media culture does not match the measured installation language.') }
-    return [pscustomobject]@{ release = $Descriptor.release; culture = $Language.culture; architecture = 'x64'; sha256 = $Descriptor.sha256.ToUpperInvariant() }
+    return [pscustomobject]@{ release = $Descriptor.release; edition = $Edition; culture = $Language.culture; architecture = 'x64'; sha256 = $Descriptor.sha256.ToUpperInvariant() }
 }
 
 function Get-InspectedImageTarget($Target, $VersionInfo) {
@@ -123,8 +124,8 @@ function Get-InspectedImageTarget($Target, $VersionInfo) {
         throw [IO.InvalidDataException]::new('The offline image does not report a complete Windows 11 version (10.0, build 22000 or newer).')
     }
     if ($VersionInfo.DisplayVersion -isnot [string] -or $VersionInfo.DisplayVersion -cne $Target.release -or
-        $VersionInfo.EditionID -isnot [string] -or $VersionInfo.EditionID -cne 'ProfessionalWorkstation') {
-        throw [InvalidOperationException]::new("映像实际版本与本次官方目标不符：预期 $($Target.release) / ProfessionalWorkstation，实际 $($VersionInfo.DisplayVersion) / $build / $($VersionInfo.EditionID) / $($VersionInfo.UBR)。")
+        $VersionInfo.EditionID -isnot [string] -or $VersionInfo.EditionID -cne $Target.edition) {
+        throw [InvalidOperationException]::new("映像实际版本与本次官方目标不符：预期 $($Target.release) / $($Target.edition)，实际 $($VersionInfo.DisplayVersion) / $build / $($VersionInfo.EditionID) / $($VersionInfo.UBR)。")
     }
     return [pscustomobject]@{
         release = $VersionInfo.DisplayVersion; edition = $VersionInfo.EditionID
@@ -133,9 +134,9 @@ function Get-InspectedImageTarget($Target, $VersionInfo) {
     }
 }
 
-function Get-WorkstationImage([string]$Root, $Language, $Descriptor) {
+function Get-EditionImage([string]$Root, $Language, $Descriptor, [string]$Edition = 'ProfessionalWorkstation') {
     # Capture scalar values before native work; resolving another release mid-run is forbidden.
-    $captured_target = Get-CapturedMediaTarget $Language $Descriptor
+    $captured_target = Get-CapturedMediaTarget $Language $Descriptor $Edition
     $dism = Join-Path $Root 'sources/dism.exe'
     if (!(Test-Path -LiteralPath $dism -PathType Leaf -ErrorAction Stop)) { throw [IO.FileNotFoundException]::new('The verified media does not provide a matching DISM engine; older host DISM cannot inspect this image.', $dism) }
     $null = Assert-MicrosoftSignature $dism
@@ -157,9 +158,9 @@ function Get-WorkstationImage([string]$Root, $Language, $Descriptor) {
         $arguments = Get-MediaDismArgument -Action inventory -ImagePath $wim -Index $index -ScratchPath $scratch -LogPath (Join-Path $script:run_directory ($operation + '_dism.log'))
         $detail = Invoke-MediaDism $dism $operation $arguments
         $image = ConvertFrom-DismImageInfo ([IO.File]::ReadAllText($detail.stdout)) $index
-        if ($image.edition -eq 'ProfessionalWorkstation' -and $image.architecture -eq $captured_target.architecture -and $image.default_language -eq $captured_target.culture) { $matching += $image }
+        if ($image.edition -ceq $captured_target.edition -and $image.architecture -eq $captured_target.architecture -and $image.default_language -eq $captured_target.culture) { $matching += $image }
     }
-    if ($matching.Count -ne 1) { throw [InvalidOperationException]::new('官方镜像没有唯一匹配原始默认语言的 x64 专业工作站版。') }
+    if ($matching.Count -ne 1) { throw [InvalidOperationException]::new("官方镜像没有唯一匹配原始默认语言的 x64 $Edition 映像。") }
     $image = $matching[0]
     $mount_wim = $wim; $mount_index = $image.image_index
     if ([IO.Path]::GetExtension($wim) -ieq '.esd') {
@@ -173,7 +174,7 @@ function Get-WorkstationImage([string]$Root, $Language, $Descriptor) {
     $null = [IO.Directory]::CreateDirectory($mount)
     if (@(Get-ChildItem -LiteralPath $mount -Force -ErrorAction Stop).Count -ne 0) { throw [IO.IOException]::new('The inspection mount directory is not empty.') }
     $mounted = $false; $loaded = $false
-    $hive_name = 'flyoobe_image_' + [Guid]::NewGuid().ToString('N')
+    $hive_name = 'onestep_image_' + [Guid]::NewGuid().ToString('N')
     $reg = Join-Path $env:SystemRoot 'System32/reg.exe'
     try {
         $arguments = Get-MediaDismArgument -Action mount -ImagePath $mount_wim -Index $mount_index -MountPath $mount -ScratchPath $scratch -LogPath (Join-Path $script:run_directory 'image_mount_dism.log')

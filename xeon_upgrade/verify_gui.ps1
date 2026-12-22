@@ -1,12 +1,12 @@
 ﻿param([switch]$ProtocolOnly, [string]$AssemblyPath = '')
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (!$AssemblyPath) { $AssemblyPath = Join-Path $PSScriptRoot 'bin/Release/net48/flyoobe_upgrade.exe' }
+if (!$AssemblyPath) { $AssemblyPath = Join-Path $PSScriptRoot 'bin/Release/net48/onestep_upgrade.exe' }
 $assembly = [Reflection.Assembly]::LoadFrom($AssemblyPath)
-$result_type = $assembly.GetType('flyoobe_upgrade.worker_result', $true)
+$result_type = $assembly.GetType('onestep_upgrade.worker_result', $true)
 $static_flags = [Reflection.BindingFlags]::Static -bor [Reflection.BindingFlags]::NonPublic
 $read_result = $result_type.GetMethod('read', $static_flags)
-$test_directory = Join-Path ([IO.Path]::GetTempPath()) ('flyoobe_protocol_' + [Guid]::NewGuid().ToString('N'))
+$test_directory = Join-Path ([IO.Path]::GetTempPath()) ('onestep_protocol_' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $test_directory
 $result_path = Join-Path $test_directory 'result.json'
 $script:passed = 0
@@ -16,7 +16,8 @@ function Assert-True([bool]$Condition, [string]$Message) {
     $script:passed++
 }
 function Save-Result($Value) {
-    $Value | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $result_path -Encoding UTF8
+    # The worker writes no byte order mark; Set-Content of Windows PowerShell 5.1 would add one.
+    [IO.File]::WriteAllText($result_path, ($Value | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
 }
 function Assert-ResultFailure([int]$ExitCode, [string]$Expected) {
     $caught = $null
@@ -92,9 +93,9 @@ try {
     Assert-ResultFailure 0 '为空'
     Remove-Item -LiteralPath $result_path
     Assert-ResultFailure 0 'result.json'
-    $diagnostics_type = $assembly.GetType('flyoobe_upgrade.launcher_diagnostics', $true)
+    $diagnostics_type = $assembly.GetType('onestep_upgrade.launcher_diagnostics', $true)
     $capture_method = $diagnostics_type.GetMethod('capture_stream', $static_flags)
-    $capture_type = $assembly.GetType('flyoobe_upgrade.stream_capture', $true)
+    $capture_type = $assembly.GetType('onestep_upgrade.stream_capture', $true)
     $instance_flags = [Reflection.BindingFlags]::Instance -bor [Reflection.BindingFlags]::NonPublic
     $capture_errors_field = $capture_type.GetField('errors', $instance_flags)
     $capture_path_field = $capture_type.GetField('path', $instance_flags)
@@ -118,7 +119,7 @@ try {
             }
         } finally { $reader.Dispose() }
     }
-    $progress_type = $assembly.GetType('flyoobe_upgrade.worker_progress', $true)
+    $progress_type = $assembly.GetType('onestep_upgrade.worker_progress', $true)
     $read_progress = $progress_type.GetMethod('read', $static_flags)
     $progress_path = Join-Path $test_directory 'progress.json'
     $progress = [ordered]@{
@@ -128,7 +129,7 @@ try {
         progress = @{ kind = 'bytes'; completed_bytes = 50; total_bytes = 100; percent = 50.0; bytes_per_second = 10.0; eta_seconds = 5.0; attempt = 1; max_attempts = 3 }
         steps = @(@{ operation = 'download_iso'; status = 'running'; started_utc = '2026-12-09T00:00:00Z'; ended_utc = $null })
     }
-    function Save-Progress { $progress | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $progress_path -Encoding UTF8 }
+    function Save-Progress { [IO.File]::WriteAllText($progress_path, ($progress | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false))) }
     function Assert-ProgressFailure([long]$Sequence, [string]$Expected) {
         $caught = $null
         try { $null = $read_progress.Invoke($null, [object[]]@([string]$test_directory, [long]$Sequence)) }
@@ -201,7 +202,7 @@ try {
     Remove-Item -LiteralPath $progress_path
     Assert-ProgressFailure 0 'progress.json'
 
-    $sanitize_type = $assembly.GetType('flyoobe_upgrade.diagnostic_sanitizer', $true)
+    $sanitize_type = $assembly.GetType('onestep_upgrade.diagnostic_sanitizer', $true)
     $sanitize = $sanitize_type.GetMethod('sanitize', $static_flags)
     $sensitive = 'root failure -> inner HRESULT 0x80070005' + "`n" + 'https://user:password@software.download.prss.microsoft.com/test.iso?secret_token=hidden&other=hidden ABCDE-FGHIJ-KLMNO-PQRST-UVWXY' + "`n" + 'Authorization: Bearer hidden_authorization' + "`n" + 'Cookie: hidden_cookie' + "`n" + 'cause_end'
     $clean = [string]$sanitize.Invoke($null, [object[]]@([string]$sensitive))
@@ -225,7 +226,7 @@ try {
     $null = $record_failure.Invoke($null, [object[]]@($aggregate, [string]'aggregate_fixture', [string]$test_directory))
     $aggregate_log = [IO.File]::ReadAllText((Join-Path $test_directory 'launcher_error.txt'))
     Assert-True ($aggregate_log.Contains('native_error_code=5') -and $aggregate_log.Contains('native_error_code=123') -and $aggregate_log.Contains('branch_beta')) 'Aggregate diagnosis lost a non-first branch native error code'
-    $input_type = $assembly.GetType('flyoobe_upgrade.media_input', $true)
+    $input_type = $assembly.GetType('onestep_upgrade.media_input', $true)
     $write_input = $input_type.GetMethod('write', $static_flags)
     $input_path = [string]$write_input.Invoke($null, [object[]]@([string]$test_directory, [string]'official_url', [string]'  https://software.download.prss.microsoft.com/test.iso?input_secret=private_only  '))
     $input_document = [IO.File]::ReadAllText($input_path) | ConvertFrom-Json
@@ -243,7 +244,7 @@ try {
     $input_document = [IO.File]::ReadAllText($input_path) | ConvertFrom-Json
     Assert-True ($input_document.mode -eq 'local_iso' -and $input_document.value -eq [IO.Path]::GetFullPath($iso_fixture)) 'Local media input did not persist an absolute path'
 
-    $report_type = $assembly.GetType('flyoobe_upgrade.diagnostic_report', $true)
+    $report_type = $assembly.GetType('onestep_upgrade.diagnostic_report', $true)
     $create_report = $report_type.GetMethod('create', $static_flags)
     [IO.File]::WriteAllText($input_path, '{"value":"DO_NOT_EXPORT_INPUT"}', (New-Object Text.UTF8Encoding($false)))
     [IO.File]::WriteAllText((Join-Path $test_directory 'resolver_stdout.txt'), $sensitive, (New-Object Text.UTF8Encoding($false)))
@@ -279,7 +280,7 @@ try {
 if (!$ProtocolOnly) {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
-    $type = $assembly.GetType('flyoobe_upgrade.upgrade_form', $true)
+    $type = $assembly.GetType('onestep_upgrade.upgrade_form', $true)
     $close_check = $type.GetMethod('should_block_close', $static_flags)
     Assert-True (!$close_check.Invoke($null, @($true, [Windows.Forms.CloseReason]::WindowsShutDown))) 'Windows shutdown must not be blocked'
     Assert-True ($close_check.Invoke($null, @($true, [Windows.Forms.CloseReason]::UserClosing))) 'Unsafe user close was allowed'
@@ -297,7 +298,7 @@ if (!$ProtocolOnly) {
         $form.Controls.Find('toggle_theme', $true)[0].PerformClick()
         Assert-True ($form.BackColor -ne $original_color) 'Main window theme toggle did not change the shared palette'
         $form.Controls.Find('toggle_theme', $true)[0].PerformClick()
-        $dialog_type = $assembly.GetType('flyoobe_upgrade.diagnostic_window', $true)
+        $dialog_type = $assembly.GetType('onestep_upgrade.diagnostic_window', $true)
         $dialog_report = [Activator]::CreateInstance($report_type, $true)
         $report_type.GetField('preview', $instance_flags).SetValue($dialog_report, 'Selectable diagnosis fixture')
         $report_type.GetField('clipboard_text', $instance_flags).SetValue($dialog_report, 'Complete diagnosis fixture')
