@@ -1,0 +1,139 @@
+key,en,zh-TW,zh-CN
+app.name,OneStep Upgrade,一鍵升級,一键升级
+app.title,From Windows 10 to Windows 11,從 Windows 10 升級到 Windows 11,从 Windows 10 升级到 Windows 11
+app.title11,Make Windows 11 lighter,讓 Windows 11 更輕快,让 Windows 11 更轻快
+start.intro,"Your files, programs and accounts stay. Windows comes straight from Microsoft and is checked before use.",您的檔案、程式和帳戶都會保留。Windows 直接從微軟下載，使用前會先核對。,您的文件、程序和账户都会保留。Windows 直接从微软下载，使用前会先核对。
+start.backup,"Before you start, save your work and have a backup of your important files.",開始前請先儲存工作，並備份重要檔案。,开始前请先保存工作，并备份重要文件。
+start.terms,The computer restarts by itself several times. By starting you accept the Microsoft licence terms.,電腦會自動重新開機數次。開始即表示您接受微軟的授權條款。,电脑会自动重启数次。开始即表示您接受微软的许可条款。
+start.language,Language of Windows 11,Windows 11 的語言,Windows 11 的语言
+start.optimize,Make Windows 11 lighter after the upgrade,升級後讓 Windows 11 更輕快,升级后让 Windows 11 更轻快
+start.optimize_list,See and choose the changes,查看並挑選調整項目,查看并挑选调整项目
+start.more,More choices,更多選項,更多选项
+start.keep_edition,Keep the present Windows edition ({0}) instead of Windows 11 Pro for Workstations,保留目前的 Windows 版本（{0}），不改成 Windows 11 專業工作站版,保留当前的 Windows 版本（{0}），不改成 Windows 11 专业工作站版
+start.use_file,Use a Windows 11 file (ISO) I already have…,使用我已下載的 Windows 11 檔案（ISO）…,使用我已下载的 Windows 11 文件（ISO）…
+start.file_chosen,Using the file {0},將使用檔案 {0},将使用文件 {0}
+button.upgrade,Upgrade to Windows 11,升級到 Windows 11,升级到 Windows 11
+button.continue,Continue,繼續,继续
+button.back,Back,返回,返回
+button.again,Try again,再試一次,再试一次
+button.close,Close,關閉,关闭
+button.restart,Restart now,立即重新開機,立即重启
+button.clean,Free up space,清出空間,清理空间
+button.page,Open the Microsoft page,開啟微軟網頁,打开微软网页
+button.apply,Apply,套用,应用
+button.restore,Put everything back,全部還原,全部还原
+button.done,OK,確定,确定
+link.details,Technical details,技術細節,技术细节
+confirm.title,Before you start,開始之前,开始之前
+confirm.activation,Windows 11 will show as not activated until you enter a licence for this edition. This program contains no licence.,升級後 Windows 11 會顯示尚未啟用，直到您輸入這個版本的授權。本程式不含任何授權。,升级后 Windows 11 会显示未激活，直到您输入该版本的许可证。本程序不含任何许可证。
+confirm.keep_not_activated,"Your Windows is not activated now, and Windows 11 will show the same.",您的 Windows 目前尚未啟用，升級後也一樣。,您的 Windows 目前未激活，升级后也一样。
+confirm.unmet,"This computer does not meet all of Microsoft's requirements for Windows 11. The upgrade can still work, but Microsoft does not support it and may hold back updates.",這部電腦不符合微軟對 Windows 11 的全部要求。升級仍可能成功，但微軟不提供支援，也可能不提供更新。,这台电脑不符合微软对 Windows 11 的全部要求。升级仍可能成功，但微软不提供支持，也可能不提供更新。
+confirm.unknown,"If this computer turns out not to meet Microsoft's requirements, the upgrade continues anyway; Microsoft does not support that and may hold back updates.",如果途中發現這部電腦不符合微軟的要求，升級仍會繼續；微軟不支援這種情況，也可能不提供更新。,如果途中发现这台电脑不符合微软的要求，升级仍会继续；微软不支持这种情况，也可能不提供更新。
+confirm.language,"{0} is added after the upgrade, at the first sign-in with an internet connection.",{0} 會在升級後第一次登入並連上網路時加入。,{0} 会在升级后首次登录并连上网络时添加。
+confirm.encrypted,Your drive is encrypted. Have the BitLocker recovery key at hand in case Windows asks for it.,您的磁碟已加密。請先準備好 BitLocker 修復金鑰，以備 Windows 詢問。,您的磁盘已加密。请先准备好 BitLocker 恢复密钥，以备 Windows 询问。
+work.check,Checking this computer…,正在檢查這部電腦…,正在检查这台电脑…
+work.clean,Removing temporary files of Windows. This can take several minutes…,正在清除 Windows 的暫存檔，可能需要幾分鐘…,正在清除 Windows 的临时文件，可能需要几分钟…
+work.optimize,Applying the changes…,正在套用調整…,正在应用调整…
+work.restore,Putting the settings back…,正在還原設定…,正在还原设置…
+work.restart,The computer restarts now and this program opens again afterwards.,電腦即將重新開機，之後本程式會自動開啟。,电脑即将重启，之后本程序会自动打开。
+work.finish,Finishing the upgrade…,正在完成升級…,正在完成升级…
+work.prepare,Step 1 of 4: asking Microsoft for the newest Windows 11,第 1 步，共 4 步：向微軟查詢最新的 Windows 11,第 1 步，共 4 步：向微软查询最新的 Windows 11
+work.download,Step 2 of 4: downloading Windows 11,第 2 步，共 4 步：下載 Windows 11,第 2 步，共 4 步：下载 Windows 11
+work.verify,Step 3 of 4: checking the file and this computer,第 3 步，共 4 步：核對檔案與這部電腦,第 3 步，共 4 步：核对文件与这台电脑
+work.install,Step 4 of 4: installing Windows 11,第 4 步，共 4 步：安裝 Windows 11,第 4 步，共 4 步：安装 Windows 11
+work.keep_on,Keep the computer switched on and plugged in. It restarts by itself.,請讓電腦保持開機並接上電源，它會自動重新開機。,请让电脑保持开机并接通电源，它会自动重启。
+work.seconds_left,less than a minute left,剩下不到 1 分鐘,剩余不到 1 分钟
+work.minutes_left,about {0} minutes left,大約還需 {0} 分鐘,大约还需 {0} 分钟
+work.hours_left,about {0} h {1} min left,大約還需 {0} 小時 {1} 分鐘,大约还需 {0} 小时 {1} 分钟
+work.long,This step often takes 20 to 60 minutes.,這一步通常需要 20 到 60 分鐘。,这一步通常需要 20 到 60 分钟。
+done.handoff,"Windows is taking over and restarts by itself. After you sign in, this program tells you when it is done.",Windows 已接手，稍後會自動重新開機。登入後，本程式會告訴您是否完成。,Windows 已接手，稍后会自动重启。登录后，本程序会告诉您是否完成。
+done.current,This computer already has the newest Windows 11.,這部電腦已經是最新的 Windows 11。,这台电脑已经是最新的 Windows 11。
+done.upgraded,Done. This computer now runs Windows 11 {0}.,完成。這部電腦現在執行 Windows 11 {0}。,完成。这台电脑现在运行 Windows 11 {0}。
+done.way_back,"If something does not work, you can return to Windows 10 for {0} days: Settings > System > Recovery > Go back.",如果有問題，{0} 天內可以回到 Windows 10：設定 > 系統 > 復原 > 返回。,如果有问题，{0} 天内可以回到 Windows 10：设置 > 系统 > 恢复 > 返回。
+done.language,Sign out and in again to see Windows in {0}.,登出後再登入，Windows 就會以 {0} 顯示。,注销后再登录，Windows 就会以 {0} 显示。
+done.settings_open,The changes for a lighter Windows 11 were not made. Open this program again to apply them.,「讓 Windows 11 更輕快」的調整沒有完成。再開啟本程式即可套用。,“让 Windows 11 更轻快”的调整没有完成。再次打开本程序即可应用。
+done.returned,"The upgrade did not finish, and Windows 10 is back as it was.",升級沒有完成，已回到原本的 Windows 10。,升级没有完成，已回到原来的 Windows 10。
+done.returned_next,"Remove extra devices, install the Windows 10 updates, then open this program again. The technical details name the cause for a helper.",請拔除多餘的外接裝置、安裝 Windows 10 更新，再開啟本程式。技術細節中有原因，可提供給協助您的人。,请拔除多余的外接设备、安装 Windows 10 更新，再打开本程序。技术细节中有原因，可提供给协助您的人。
+done.applied,The changes are made. Some of them start after the next restart.,調整已套用，部分項目在下次重新開機後生效。,调整已应用，部分项目在下次重启后生效。
+done.restored,Everything this program changed is back as it was.,本程式改過的設定都已還原。,本程序改过的设置都已还原。
+optimize.intro,"Windows Defender, the firewall, updates and restore points stay on. Everything here can be put back.",Windows Defender、防火牆、更新和還原點都保持開啟。這裡的每一項都能還原。,Windows Defender、防火墙、更新和还原点都保持开启。这里的每一项都能还原。
+optimize.on,{0} (already set),{0}（已設定）,{0}（已设置）
+optimize.not_applicable,{0} (not needed on this computer),{0}（這部電腦不需要）,{0}（这台电脑不需要）
+optimization.background_apps.name,Stop Store apps in the background,停止市集應用程式在背景執行,停止应用商店程序在后台运行
+optimization.background_apps.loss,"You lose: mail, chat and alarm apps from the Store report news only while they are open.",代價：市集的郵件、聊天、鬧鐘等程式只有開啟時才會通知您。,代价：应用商店的邮件、聊天、闹钟等程序只有打开时才会通知您。
+optimization.edge_preload.name,Do not load Microsoft Edge before you open it,不預先載入 Microsoft Edge,不预先加载 Microsoft Edge
+optimization.edge_preload.loss,"You lose: Edge opens a little slower, and its extensions stop when you close it.",代價：Edge 開啟時會慢一點，關閉後擴充功能也會停止。,代价：Edge 打开时会慢一点，关闭后扩展也会停止。
+optimization.suggestions.name,"No suggested apps, tips and advertising in Windows",關閉 Windows 的推薦程式、提示與廣告,关闭 Windows 的推荐程序、提示和广告
+optimization.suggestions.loss,You lose: tips about new functions of Windows.,代價：不再看到 Windows 新功能的提示。,代价：不再看到 Windows 新功能的提示。
+optimization.animations.name,No window animation on a slow computer,在較慢的電腦上關閉視窗動畫,在较慢的电脑上关闭窗口动画
+optimization.animations.loss,You lose: windows appear at once instead of sliding.,代價：視窗會直接出現，沒有滑動效果。,代价：窗口会直接出现，没有滑动效果。
+optimization.memory_integrity.name,Switch off memory integrity (for games),關閉記憶體完整性（適合遊戲）,关闭内存完整性（适合游戏）
+optimization.memory_integrity.loss,"It costs game performance, but it protects the computer against harmful drivers. Leave it on if you are not sure.",它會降低遊戲效能，但能保護電腦不受惡意驅動程式侵害。不確定時請保持開啟。,它会降低游戏性能，但能保护电脑不受恶意驱动程序侵害。不确定时请保持开启。
+details.title,Technical details,技術細節,技术细节
+details.notice,"For a helper. Links, keys and passwords are already removed; look for personal file names before you share it.",供協助您的人查看。連結、金鑰與密碼已移除；分享前請留意是否有個人檔名。,供协助您的人查看。链接、密钥与密码已移除；分享前请留意是否有个人文件名。
+details.incomplete,Some records could not be read; the text names them.,部分紀錄無法讀取，內容中有列出。,部分记录无法读取，内容中有列出。
+details.copy,Copy all,全部複製,全部复制
+details.open,Open as a file,以檔案開啟,以文件打开
+details.folder,Open the folder,開啟資料夾,打开文件夹
+details.copied,Done.,已完成。,已完成。
+details.failed,That did not work: {0},無法完成：{0},无法完成：{0}
+stop.permission,This program needs your permission to change Windows.,本程式需要您的允許才能變更 Windows。,本程序需要您的允许才能更改 Windows。
+next.permission,Click “Try again” and then “Yes”.,請按「再試一次」，再按「是」。,请点“再试一次”，再点“是”。
+stop.upgrade.hardware.architecture,"This computer cannot run Windows 11, because it is not a 64-bit computer.",這部電腦不是 64 位元，無法執行 Windows 11。,这台电脑不是 64 位，无法运行 Windows 11。
+next.upgrade.hardware.architecture,Windows 11 needs another computer.,需要換一部電腦才能使用 Windows 11。,需要换一台电脑才能使用 Windows 11。
+stop.upgrade.hardware.cpu_instructions,The processor of this computer is too old for Windows 11.,這部電腦的處理器太舊，無法執行 Windows 11。,这台电脑的处理器太旧，无法运行 Windows 11。
+next.upgrade.hardware.cpu_instructions,Windows 11 needs another computer.,需要換一部電腦才能使用 Windows 11。,需要换一台电脑才能使用 Windows 11。
+stop.upgrade.hardware.memory,This computer has less than 4 GB of memory.,這部電腦的記憶體不到 4 GB。,这台电脑的内存不到 4 GB。
+next.upgrade.hardware.memory,"Have more memory installed, then open this program again.",請先加裝記憶體，再開啟本程式。,请先加装内存，再打开本程序。
+stop.upgrade.hardware.processors,The processor of this computer has only one core.,這部電腦的處理器只有一個核心。,这台电脑的处理器只有一个核心。
+next.upgrade.hardware.processors,Windows 11 needs another computer.,需要換一部電腦才能使用 Windows 11。,需要换一台电脑才能使用 Windows 11。
+stop.upgrade.hardware.probe_failed,The parts of this computer could not be read.,無法讀取這部電腦的硬體資料。,无法读取这台电脑的硬件信息。
+next.upgrade.hardware.probe_failed,Restart the computer and open this program again.,請重新開機後再開啟本程式。,请重启后再打开本程序。
+stop.upgrade.system.build_too_old,This Windows 10 is too old for a direct upgrade.,這個 Windows 10 版本太舊，無法直接升級。,这个 Windows 10 版本太旧，无法直接升级。
+next.upgrade.system.build_too_old,"Install the Windows 10 updates first, then open this program again.",請先安裝 Windows 10 更新，再開啟本程式。,请先安装 Windows 10 更新，再打开本程序。
+stop.upgrade.system.edition_unsupported,This edition of Windows cannot be upgraded with its programs kept.,這個 Windows 版本無法在保留程式的情況下升級。,这个 Windows 版本无法在保留程序的情况下升级。
+next.upgrade.system.edition_unsupported,"In a company or school, ask the person who looks after the computers.",如果是公司或學校的電腦，請詢問管理電腦的人員。,如果是公司或学校的电脑，请询问管理电脑的人员。
+stop.upgrade.system.language_unsupported,Microsoft offers no Windows 11 in the base language of this Windows.,微軟沒有提供與這個 Windows 基本語言相同的 Windows 11。,微软没有提供与这个 Windows 基本语言相同的 Windows 11。
+next.upgrade.system.language_unsupported,"The upgrade would lose your programs, so this program stops here.",繼續升級會失去您的程式，因此到此停止。,继续升级会失去您的程序，因此到此停止。
+stop.upgrade.system.disk_space,Drive C: has too little free space. The upgrade needs 45 GB.,C: 磁碟空間不足，升級需要 45 GB。,C: 盘空间不足，升级需要 45 GB。
+next.upgrade.system.disk_space,"Click “Free up space” to remove temporary files of Windows. If that is not enough, move large files to another drive.",按「清出空間」可清除 Windows 的暫存檔。如果仍不夠，請把大型檔案移到其他磁碟。,点“清理空间”可清除 Windows 的临时文件。如果仍不够，请把大文件移到其他磁盘。
+stop.upgrade.system.restart_pending,Windows has to restart first to finish an update.,Windows 需要先重新開機以完成更新。,Windows 需要先重启以完成更新。
+next.upgrade.system.restart_pending,Save your work and click “Restart now”. This program opens again afterwards.,請儲存工作後按「立即重新開機」，之後本程式會自動開啟。,请保存工作后点“立即重启”，之后本程序会自动打开。
+stop.upgrade.system.setup_running,Another Windows installation is already running.,另一個 Windows 安裝程序正在執行。,另一个 Windows 安装程序正在运行。
+next.upgrade.system.setup_running,"Wait until it has finished, then try again.",請等它完成後再試一次。,请等它完成后再试一次。
+stop.upgrade.system.on_battery,This computer runs on its battery.,這部電腦正在使用電池。,这台电脑正在使用电池。
+next.upgrade.system.on_battery,"Plug in the charger, then try again.",請接上電源，再試一次。,请接通电源，再试一次。
+stop.upgrade.system.newer_than_target,This computer already has a newer Windows than Microsoft's download.,這部電腦的 Windows 比微軟提供下載的版本更新。,这台电脑的 Windows 比微软提供下载的版本更新。
+next.upgrade.system.newer_than_target,There is nothing to do.,不需要做任何事。,不需要做任何事。
+stop.upgrade.system.not_windows_11,These changes are for Windows 11 only.,這些調整只適用於 Windows 11。,这些调整只适用于 Windows 11。
+next.upgrade.system.not_windows_11,"Upgrade first, then open this program again.",請先升級，再開啟本程式。,请先升级，再打开本程序。
+stop.upgrade.language.single_language_edition,This edition of Windows works in one language only.,這個 Windows 版本只能使用一種語言。,这个 Windows 版本只能使用一种语言。
+next.upgrade.language.single_language_edition,"Go back and choose the present language, or do not keep the present edition.",請返回選擇目前的語言，或不要保留目前的版本。,请返回选择当前的语言，或不要保留当前的版本。
+stop.upgrade.language.install_failed,"Windows 11 is installed, but the chosen language is not added yet.",Windows 11 已安裝完成，但所選語言還沒加入。,Windows 11 已安装完成，但所选语言还没添加。
+next.upgrade.language.install_failed,Check the internet connection and try again.,請確認網路連線後再試一次。,请确认网络连接后再试一次。
+stop.upgrade.media.service_refused,Microsoft refuses the automatic download at the moment.,微軟目前拒絕自動下載。,微软目前拒绝自动下载。
+next.upgrade.media.service_refused,"Try again tomorrow, or open the Microsoft page, download the “Windows 11 Disk Image (ISO)” there and choose that file here.",請明天再試；或開啟微軟網頁下載「Windows 11 磁碟映像 (ISO)」，再於此選擇該檔案。,请明天再试；或打开微软网页下载“Windows 11 磁盘映像 (ISO)”，再在此选择该文件。
+stop.upgrade.media.network,The connection to Microsoft broke off.,與微軟的連線中斷。,与微软的连接中断。
+next.upgrade.media.network,Check the internet connection and try again.,請確認網路連線後再試一次。,请确认网络连接后再试一次。
+stop.upgrade.media.page_changed,"Microsoft changed its download page, and this program no longer understands it.",微軟更改了下載網頁，本程式無法辨識。,微软更改了下载网页，本程序无法识别。
+next.upgrade.media.page_changed,"Look for a newer version of this program, or try again later.",請尋找本程式的新版本，或稍後再試。,请寻找本程序的新版本，或稍后再试。
+stop.upgrade.media.hash_mismatch,The Windows file is damaged or not the one from Microsoft. It was not used.,Windows 檔案已損壞，或不是微軟提供的檔案，因此沒有使用。,Windows 文件已损坏，或不是微软提供的文件，因此没有使用。
+next.upgrade.media.hash_mismatch,Try again; the file is downloaded anew.,請再試一次，檔案會重新下載。,请再试一次，文件会重新下载。
+stop.upgrade.media.invalid_image,The Windows file does not contain the right Windows 11 for this computer.,這個 Windows 檔案沒有適合這部電腦的 Windows 11。,这个 Windows 文件没有适合这台电脑的 Windows 11。
+next.upgrade.media.invalid_image,"Try again. If it stops again, give the technical details to a helper.",請再試一次。如果又停止，請把技術細節交給協助您的人。,请再试一次。如果又停止，请把技术细节交给协助您的人。
+stop.upgrade.setup.confirm_requirements,This computer does not meet all of Microsoft's requirements for Windows 11.,這部電腦不符合微軟對 Windows 11 的全部要求。,这台电脑不符合微软对 Windows 11 的全部要求。
+next.upgrade.setup.confirm_requirements,You can continue. Microsoft does not support it and may hold back updates.,您可以繼續，但微軟不提供支援，也可能不提供更新。,您可以继续，但微软不提供支持，也可能不提供更新。
+stop.upgrade.setup.program_blocked,A program or driver on this computer blocks the upgrade.,這部電腦上有程式或驅動程式擋住升級。,这台电脑上有程序或驱动程序挡住升级。
+next.upgrade.setup.program_blocked,"Update or uninstall it, then try again. The technical details have the full list.",請更新或解除安裝後再試一次。完整清單在技術細節中。,请更新或卸载后再试一次。完整清单在技术细节中。
+stop.upgrade.setup.cannot_keep_programs,"Windows cannot keep your programs in this upgrade, so nothing was changed.",這次升級無法保留您的程式，因此沒有做任何變更。,这次升级无法保留您的程序，因此没有做任何更改。
+next.upgrade.setup.cannot_keep_programs,"Try again. If it stops again, give the technical details to a helper.",請再試一次。如果又停止，請把技術細節交給協助您的人。,请再试一次。如果又停止，请把技术细节交给协助您的人。
+stop.upgrade.setup.failed,Windows Setup stopped before the upgrade. Your Windows 10 is as it was.,Windows 安裝程式在升級前停止，您的 Windows 10 維持原樣。,Windows 安装程序在升级前停止，您的 Windows 10 保持原样。
+next.upgrade.setup.failed,"Remove extra devices, restart the computer and try again.",請拔除多餘的外接裝置、重新開機後再試一次。,请拔除多余的外接设备、重启后再试一次。
+stop.upgrade.setup.rolled_back,"The upgrade did not finish, and Windows 10 is back as it was.",升級沒有完成，已回到原本的 Windows 10。,升级没有完成，已回到原来的 Windows 10。
+next.upgrade.setup.rolled_back,"Try again. If it stops again, give the technical details to a helper.",請再試一次。如果又停止，請把技術細節交給協助您的人。,请再试一次。如果又停止，请把技术细节交给协助您的人。
+stop.upgrade.settings.restore_conflict,"Some settings were changed by you or another program later, so they stay as they are.",有些設定後來被您或其他程式改過，因此保持不變。,有些设置后来被您或其他程序改过，因此保持不变。
+next.upgrade.settings.restore_conflict,Everything else is back. There is nothing more to do.,其他設定都已還原，不需要再做任何事。,其他设置都已还原，不需要再做任何事。
+stop.upgrade.task.already_running,This program is already working in another window.,本程式已在另一個視窗中執行。,本程序已在另一个窗口中运行。
+next.upgrade.task.already_running,Go back to that window.,請回到那個視窗。,请回到那个窗口。
+stop.upgrade.internal.unexpected,"Something went wrong, and the program stopped.",發生問題，程式已停止。,发生问题，程序已停止。
+next.upgrade.internal.unexpected,"Try again. If it stops again, give the technical details to a helper.",請再試一次。如果又停止，請把技術細節交給協助您的人。,请再试一次。如果又停止，请把技术细节交给协助您的人。

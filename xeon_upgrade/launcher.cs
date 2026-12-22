@@ -36,12 +36,12 @@ namespace onestep_upgrade
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 string user_sid = current_user_sid();
-                bool auto_start = false;
+                string finish_run = "";
                 for (int index = 0; index < args.Length; index++)
                 {
-                    if (args[index] == "--start")
+                    if (args[index] == "--finish" && index + 1 < args.Length)
                     {
-                        auto_start = true;
+                        finish_run = validate_run_id(args[++index]);
                     }
                     else if (args[index] == "--user-sid" && index + 1 < args.Length)
                     {
@@ -52,12 +52,12 @@ namespace onestep_upgrade
                         throw new ArgumentException("Unknown or incomplete launcher argument: " + args[index]);
                     }
                 }
-                Application.Run(new upgrade_form(auto_start, user_sid, true));
+                Application.Run(new main_window(user_sid, finish_run, false));
             }
             catch (Exception error)
             {
                 var diagnostic = launcher_diagnostics.record_failure(error, "launcher_startup_or_ui", run_directory);
-                diagnostic_window.show_startup("升级界面已停止", "当前安装状态未确认。\n" + diagnostic,
+                diagnostic_window.show_startup("The window stopped", "The state of the upgrade is not confirmed.\n" + diagnostic,
                     error, run_directory);
             }
         }
@@ -68,6 +68,12 @@ namespace onestep_upgrade
             {
                 return validate_user_sid(identity.User?.Value ?? throw new InvalidOperationException("The initiating user SID is unavailable."));
             }
+        }
+
+        internal static string validate_run_id(string value)
+        {
+            if (!Regex.IsMatch(value, @"\Aonestep_upgrade_[a-f0-9]{32}\z", RegexOptions.CultureInvariant)) { throw new ArgumentException("Invalid run identifier.", nameof(value)); }
+            return value;
         }
 
         internal static string validate_user_sid(string value)
@@ -93,6 +99,53 @@ namespace onestep_upgrade
     }
 
     [DataContract]
+    internal sealed class worker_detail
+    {
+        [DataMember(Name = "programs")] public string[]? programs { get; set; }
+    }
+
+    // What assistant.ps1 reports; each job fills only its own fields.
+    [DataContract]
+    internal sealed class assistant_data
+    {
+        [DataMember(Name = "windows_11")] public bool windows_11 { get; set; }
+        [DataMember(Name = "edition")] public string? edition { get; set; }
+        [DataMember(Name = "base_culture")] public string? base_culture { get; set; }
+        [DataMember(Name = "activated")] public bool? activated { get; set; }
+        [DataMember(Name = "encrypted")] public bool? encrypted { get; set; }
+        [DataMember(Name = "support")] public string? support { get; set; }
+        [DataMember(Name = "blockers")] public string[]? blockers { get; set; }
+        [DataMember(Name = "optimizations")] public optimization_state[]? optimizations { get; set; }
+        [DataMember(Name = "can_restore")] public bool can_restore { get; set; }
+        [DataMember(Name = "outcome")] public string? outcome { get; set; }
+        [DataMember(Name = "release")] public string? release { get; set; }
+        [DataMember(Name = "display_culture")] public string? display_culture { get; set; }
+        [DataMember(Name = "language_added")] public bool language_added { get; set; }
+        [DataMember(Name = "way_back_days")] public int? way_back_days { get; set; }
+    }
+
+    [DataContract]
+    internal sealed class optimization_state
+    {
+        [DataMember(Name = "id", IsRequired = true)] public string id { get; set; } = "";
+        [DataMember(Name = "state", IsRequired = true)] public string state { get; set; } = "";
+    }
+
+    // A stop the scripts explained with a registered code.
+    internal sealed class coded_failure : InvalidOperationException
+    {
+        internal readonly string code;
+        internal readonly string[] programs;
+        internal coded_failure(string code, string[] programs, string message) : base(message) { this.code = code; this.programs = programs; }
+
+        internal static coded_failure? find(Exception? error)
+        {
+            for (; error != null; error = error.InnerException) { if (error is coded_failure coded) { return coded; } }
+            return null;
+        }
+    }
+
+    [DataContract]
     internal sealed class worker_result
     {
         [DataMember(Name = "schema_version", IsRequired = true)] public int schema_version { get; set; }
@@ -101,15 +154,33 @@ namespace onestep_upgrade
         [DataMember(Name = "status", IsRequired = true)] public string status { get; set; } = "";
         [DataMember(Name = "stage", IsRequired = true)] public string stage { get; set; } = "";
         [DataMember(Name = "message", IsRequired = true)] public string message { get; set; } = "";
+        [DataMember(Name = "ok")] public bool? ok { get; set; }
+        [DataMember(Name = "code")] public string? code { get; set; }
+        [DataMember(Name = "detail")] public worker_detail? detail { get; set; }
+        [DataMember(Name = "data")] public assistant_data? data { get; set; }
+        [DataMember(Name = "steps")] public progress_step[]? steps { get; set; }
         [DataMember(Name = "primary_error")] public worker_error? primary_error { get; set; }
         [DataMember(Name = "cleanup_errors")] public worker_error[]? cleanup_errors { get; set; }
         [DataMember(Name = "diagnostic_errors")] public worker_error[]? diagnostic_errors { get; set; }
 
         internal int attention_count => (cleanup_errors?.Length ?? 0) + (diagnostic_errors?.Length ?? 0);
 
-        internal static worker_result read(string directory, int exit_code)
+        // True when an earlier run compared the image with Microsoft's hash and it matched.
+        internal static bool verified_image(string directory)
         {
-            string result_path = Path.Combine(directory, "result.json");
+            using (var stream = new FileStream(Path.Combine(directory, "result.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var result = new DataContractJsonSerializer(typeof(worker_result), new DataContractJsonSerializerSettings { MaxItemsInObjectGraph = 262144 }).ReadObject(stream) as worker_result;
+                return Array.Exists(result?.steps ?? Array.Empty<progress_step>(), x => x.operation == "verify_hash" && x.status == "succeeded");
+            }
+        }
+
+        internal static worker_result read(string directory, int exit_code) => read(directory, exit_code, "result.json", "upgrade",
+            new[] { "setup_handoff", "restart_required", "already_current" });
+
+        internal static worker_result read(string directory, int exit_code, string file, string operation, string[] good_states)
+        {
+            string result_path = Path.Combine(directory, file);
             try
             {
                 using (var stream = new FileStream(result_path, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -124,7 +195,7 @@ namespace onestep_upgrade
                         ?? throw new InvalidDataException("升级程序没有返回有效结果。");
                     if (result.schema_version != 1 ||
                         !string.Equals(result.run_id, Path.GetFileName(directory), StringComparison.Ordinal) ||
-                        !string.Equals(result.operation, "upgrade", StringComparison.Ordinal) ||
+                        !string.Equals(result.operation, operation, StringComparison.Ordinal) ||
                         string.IsNullOrWhiteSpace(result.stage) || string.IsNullOrWhiteSpace(result.message))
                     {
                         throw new InvalidDataException("升级结果的版本、运行标识或操作信息不匹配。");
@@ -132,10 +203,10 @@ namespace onestep_upgrade
                     if (result.status == "failed")
                     {
                         string cause = result.primary_error?.message ?? result.message;
-                        throw new InvalidOperationException("升级阶段：" + result.stage + "\n原因：" + cause +
-                            "\n工作进程退出码：" + exit_code + "；清理/诊断问题：" + result.attention_count);
+                        throw new coded_failure(result.code ?? "upgrade.internal.unexpected", result.detail?.programs ?? Array.Empty<string>(),
+                            "升级阶段：" + result.stage + "\n原因：" + cause + "\n工作进程退出码：" + exit_code + "；清理/诊断问题：" + result.attention_count);
                     }
-                    if (exit_code != 0 || (result.status != "setup_handoff" && result.status != "restart_required" && result.status != "already_current") ||
+                    if (exit_code != 0 || Array.IndexOf(good_states, result.status) < 0 ||
                         result.primary_error != null)
                     {
                         throw new InvalidDataException("升级程序未确认操作结果。状态：" + result.status + "；退出码：" + exit_code);
@@ -299,89 +370,6 @@ namespace onestep_upgrade
 
         internal double? measured_percent => progress?.kind == "bytes"
             ? 100.0 * progress.completed_bytes!.Value / progress.total_bytes!.Value : progress?.percent;
-
-        internal string measurement_text()
-        {
-            var value = progress ?? throw new InvalidDataException("Progress measurement is unavailable.");
-            var text = new StringBuilder();
-            if (value.kind == "bytes")
-            {
-                text.AppendFormat(CultureInfo.InvariantCulture, "当前阶段 {0:0.00}%  ·  {1:N0} / {2:N0} 字节", measured_percent,
-                    value.completed_bytes, value.total_bytes);
-                text.Append("  (" + format_bytes(value.completed_bytes!.Value) + " / " + format_bytes(value.total_bytes!.Value) + ")");
-            }
-            else if (value.kind == "percent")
-            {
-                text.AppendFormat(CultureInfo.InvariantCulture, "当前阶段 {0:0.00}%", value.percent);
-            }
-            else
-            {
-                text.Append("此阶段未提供可计算的百分比");
-            }
-            if (value.kind == "bytes")
-            {
-                text.Append(value.bytes_per_second.HasValue ? "\n速度 " + format_bytes(value.bytes_per_second.Value) + "/秒" : "\n速度：等待测量");
-                text.Append(value.eta_seconds.HasValue ? "  ·  当前阶段预计剩余 " + format_duration(value.eta_seconds.Value) : "  ·  当前阶段剩余时间：未知");
-            }
-            if (value.attempt.HasValue)
-            {
-                text.Append("  ·  尝试 " + value.attempt.Value + "/" + value.max_attempts!.Value);
-            }
-            return text.ToString();
-        }
-
-        internal static string format_bytes(double value)
-        {
-            string[] units = { "B", "KiB", "MiB", "GiB", "TiB", "PiB" };
-            int unit = 0;
-            while (value >= 1024 && unit < units.Length - 1)
-            {
-                value /= 1024;
-                unit++;
-            }
-            return value.ToString(unit == 0 ? "0" : "0.00", CultureInfo.InvariantCulture) + " " + units[unit];
-        }
-
-        internal static string format_duration(double seconds)
-        {
-            if (seconds < 60) { return Math.Floor(seconds).ToString(CultureInfo.InvariantCulture) + " 秒"; }
-            if (seconds < 3600) { return Math.Floor(seconds / 60).ToString(CultureInfo.InvariantCulture) + " 分 " + Math.Floor(seconds % 60).ToString(CultureInfo.InvariantCulture) + " 秒"; }
-            return Math.Floor(seconds / 3600).ToString(CultureInfo.InvariantCulture) + " 小时 " + Math.Floor(seconds % 3600 / 60).ToString(CultureInfo.InvariantCulture) + " 分";
-        }
-
-        internal static string stage_label(string operation)
-        {
-            switch (operation)
-            {
-                case "extract_resources": return "准备升级组件";
-                case "media_input": return "确认媒体来源";
-                case "preflight": return "检查硬件与系统";
-                case "resolve_catalog": return "查询微软官方最新版本";
-                case "resolve_media": return "解析系统映像来源";
-                case "copy_iso": return "复制本地 ISO";
-                case "download": return "下载官方 ISO";
-                case "verify_hash": return "计算与核对 SHA256";
-                case "mount_iso": return "挂载官方 ISO";
-                case "inspect_image": return "验证映像版本、签名及语言";
-                case "image_inventory": return "读取映像索引";
-                case "image_export": return "导出安装映像";
-                case "image_mount": return "挂载安装映像";
-                case "image_unmount": return "清理映像挂载";
-                case "load_image_registry": return "读取映像系统信息";
-                case "unload_image_registry": return "释放映像系统信息";
-                case "apply_current_settings": return "应用并验证系统设置";
-                case "compatibility_scan": case "native_scan": return "检查升级兼容条件";
-                case "compatibility_settings": return "准备可还原的兼容设置";
-                case "compatibility_rescan": return "重新检查升级兼容条件";
-                case "install": return "交接 Windows 安装";
-                case "initialize_download_session": return "建立微软下载会话";
-                case "read_server_session_data": return "读取微软下载会话资料";
-                case "confirm_server_session_data": return "确认微软下载会话";
-                case "resolve_language_sku": return "读取官方系统语言选项";
-                case "resolve_download_link": return "获取官方系统下载链接";
-                default: return operation;
-            }
-        }
     }
 
     [DataContract]
@@ -939,72 +927,46 @@ namespace onestep_upgrade
         }
     }
 
-    internal static class ui_palette
-    {
-        internal static bool dark;
-        internal static void apply(Control root)
-        {
-            Color background = dark ? Color.FromArgb(25, 29, 36) : Color.FromArgb(246, 248, 252);
-            Color surface = dark ? Color.FromArgb(35, 41, 50) : Color.White;
-            Color foreground = dark ? Color.FromArgb(234, 239, 246) : Color.FromArgb(30, 40, 55);
-            root.BackColor = root is TextBoxBase || root is ListView || root is ComboBox || root is Button ? surface : background;
-            root.ForeColor = foreground;
-            if (root is Button button)
-            {
-                button.FlatStyle = FlatStyle.Flat;
-                button.FlatAppearance.BorderColor = dark ? Color.FromArgb(85, 98, 118) : Color.FromArgb(195, 205, 220);
-                if (button.Name == "start_upgrade") { button.BackColor = Color.FromArgb(0, 100, 210); button.ForeColor = Color.White; }
-            }
-            foreach (Control child in root.Controls) { apply(child); }
-        }
-    }
-
     internal sealed class diagnostic_window : Form
     {
-        internal const string official_page = "https://www.microsoft.com/software-download/windows11";
         private readonly diagnostic_report report;
         private readonly Label notice;
         private readonly RichTextBox details;
         private readonly Button copy_button;
 
-        internal diagnostic_window(string title, string severity, diagnostic_report report)
+        internal diagnostic_window(diagnostic_report report)
         {
             this.report = report;
-            Text = title;
-            ClientSize = new Size(930, 660);
-            MinimumSize = new Size(760, 500);
+            Text = ui_text.get("details.title");
+            float scale = DeviceDpi / 96f;
+            ClientSize = new Size((int)(760 * scale), (int)(520 * scale));
+            MinimumSize = new Size((int)(520 * scale), (int)(360 * scale));
             StartPosition = FormStartPosition.CenterParent;
-            Font = new Font("Microsoft YaHei UI", 10);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(18) };
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
+            Font = ui_text.font(10);
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding((int)(18 * scale)) };
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
-            layout.Controls.Add(new Label { Text = severity + " · " + title, Font = new Font(Font.FontFamily, 16, FontStyle.Bold), Dock = DockStyle.Fill, AutoEllipsis = true }, 0, 0);
-            notice = new Label { Dock = DockStyle.Fill, AutoEllipsis = true };
-            notice.Text = report.clipboard_text == null
-                ? "诊断较大，已限制界面预览和剪贴板内存。请打开完整脱敏导出。\n" + report.path
-                : report.preview_truncated ? "界面仅显示前 128 Ki 字符；复制按钮包含完整脱敏诊断。\n" + report.path
-                : "可选择文字，或复制完整脱敏诊断。\n" + report.path;
-            if (!report.complete) { notice.Text = "诊断收集存在失败，详情包含原始错误及读取失败原因。\n" + notice.Text; }
-            layout.Controls.Add(notice, 0, 1);
-            details = new RichTextBox { Name = "diagnostic_details", Dock = DockStyle.Fill, ReadOnly = true, DetectUrls = false,
-                WordWrap = false, ScrollBars = RichTextBoxScrollBars.Both, Font = new Font("Consolas", 10), Text = report.preview };
-            layout.Controls.Add(details, 0, 2);
-            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0, 10, 0, 0), AutoScroll = true };
-            copy_button = new Button { Name = "copy_diagnosis", Text = report.complete ? "复制完整诊断" : "复制诊断及收集错误", AutoSize = true, Height = 32, Enabled = report.clipboard_text != null };
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            notice = new Label { AutoSize = true, MaximumSize = new Size((int)(720 * scale), 0), Margin = new Padding(0, 0, 0, (int)(10 * scale)) };
+            notice.Text = ui_text.get("details.notice") + (report.complete ? "" : " " + ui_text.get("details.incomplete"));
+            layout.Controls.Add(notice, 0, 0);
+            details = new RichTextBox { Name = "diagnostic_details", Dock = DockStyle.Fill, ReadOnly = true, DetectUrls = false, BorderStyle = BorderStyle.None,
+                WordWrap = false, ScrollBars = RichTextBoxScrollBars.Both, Font = new Font("Consolas", 10), Text = report.preview, AccessibleName = Text };
+            layout.Controls.Add(details, 0, 1);
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, (int)(12 * scale), 0, 0) };
+            copy_button = ui_palette.button("copy_diagnosis", ui_text.get("details.copy"), scale);
+            copy_button.Enabled = report.clipboard_text != null;
             copy_button.Click += (_, __) => execute_action("clipboard_copy", () => Clipboard.SetText(report.clipboard_text ?? throw new InvalidOperationException("Full diagnosis exceeds the clipboard limit.")));
-            var full = new Button { Text = "打开完整诊断", AutoSize = true, Height = 32, Enabled = !string.IsNullOrEmpty(report.path) };
+            var full = ui_palette.button("open_diagnosis", ui_text.get("details.open"), scale);
+            full.Enabled = !string.IsNullOrEmpty(report.path);
             full.Click += (_, __) => execute_action("open_diagnostic_export", () => launch(new ProcessStartInfo("notepad.exe", quote(report.path)) { UseShellExecute = true }));
-            var folder = new Button { Text = "打开日志文件夹", AutoSize = true, Height = 32, Enabled = !string.IsNullOrEmpty(report.log_directory) };
+            var folder = ui_palette.button("open_logs", ui_text.get("details.folder"), scale);
+            folder.Enabled = !string.IsNullOrEmpty(report.log_directory);
             folder.Click += (_, __) => execute_action("open_logs", () => launch(new ProcessStartInfo("explorer.exe", quote(report.log_directory)) { UseShellExecute = true }));
-            var official = new Button { Text = "微软官方下载页", AutoSize = true, Height = 32 };
-            official.Click += (_, __) => execute_action("open_official_page", open_official_page);
-            var theme = new Button { Name = "toggle_theme", Text = "切换明暗", AutoSize = true, Height = 32 };
-            theme.Click += (_, __) => { ui_palette.dark = !ui_palette.dark; ui_palette.apply(this); };
-            var close = new Button { Text = "关闭", AutoSize = true, Height = 32, DialogResult = DialogResult.OK };
-            actions.Controls.AddRange(new Control[] { copy_button, full, folder, official, theme, close });
-            layout.Controls.Add(actions, 0, 3);
+            var close = ui_palette.button("close_details", ui_text.get("button.close"), scale);
+            close.DialogResult = DialogResult.OK;
+            actions.Controls.AddRange(new Control[] { copy_button, full, folder, close });
+            layout.Controls.Add(actions, 0, 2);
             Controls.Add(layout);
             CancelButton = close;
             ui_palette.apply(this);
@@ -1012,12 +974,12 @@ namespace onestep_upgrade
 
         private void execute_action(string stage, Action action)
         {
-            try { action(); notice.Text = "已完成复制或发出打开请求。完整脱敏诊断：" + report.path; }
+            try { action(); notice.Text = ui_text.get("details.copied"); }
             catch (Exception error)
             {
                 string location = launcher_diagnostics.record_failure(error, stage, report.log_directory);
                 string failure = diagnostic_sanitizer.sanitize("\n\n" + stage + " failed:\n" + error + "\n" + location);
-                notice.Text = "操作失败：" + diagnostic_sanitizer.sanitize(error.Message) + "。可重试；原诊断保持可读。";
+                notice.Text = ui_text.get("details.failed", diagnostic_sanitizer.sanitize(error.Message));
                 try { report.append_issue(failure); }
                 catch (Exception append_error)
                 {
@@ -1026,8 +988,6 @@ namespace onestep_upgrade
                     failure += export_failure;
                     report.append_to_copy(export_failure);
                     report.complete = false;
-                    copy_button.Text = "复制诊断及收集错误";
-                    notice.Text += " 完整导出更新失败，补充记录位置见下方。";
                 }
                 copy_button.Enabled = report.clipboard_text != null;
                 // Keep the panel bounded even if the user repeatedly retries a failing shell/clipboard operation.
@@ -1049,21 +1009,19 @@ namespace onestep_upgrade
             if (value.IndexOf('"') >= 0) { throw new ArgumentException("A command argument contains an invalid quote.", nameof(value)); }
             return "\"" + value + "\"";
         }
-        internal static void open_official_page() => launch(new ProcessStartInfo(official_page) { UseShellExecute = true });
 
-        internal static async Task show_async(Form owner, string title, string severity, string detail, string run_directory)
+        internal static async Task show_async(Form owner, string title, string detail, string run_directory)
         {
             var report = await Task.Run(() => diagnostic_report.create(run_directory, title, detail));
             if (owner.IsDisposed || owner.Disposing) { return; }
-            using (var window = new diagnostic_window(title, severity, report)) { window.ShowDialog(owner); }
-            if (!owner.IsDisposed && !owner.Disposing) { ui_palette.apply(owner); }
+            using (var window = new diagnostic_window(report)) { window.ShowDialog(owner); }
         }
 
         internal static void show_startup(string title, string detail, Exception error, string run_directory)
         {
             try
             {
-                using (var window = new diagnostic_window(title, "错误", diagnostic_report.create(run_directory, title, detail + "\n" + error)))
+                using (var window = new diagnostic_window(diagnostic_report.create(run_directory, title, detail + "\n" + error)))
                 {
                     window.ShowDialog();
                 }
@@ -1072,527 +1030,6 @@ namespace onestep_upgrade
             {
                 string failure = launcher_diagnostics.record_failure(new AggregateException("The diagnostic window could not open.", error, display_error), "diagnostic_window_startup", run_directory);
                 Console.Error.WriteLine(diagnostic_sanitizer.sanitize(failure + "\n" + error + "\n" + display_error));
-            }
-        }
-    }
-
-    internal sealed class upgrade_form : Form
-    {
-        private readonly Label heading_label;
-        private readonly Label target_label;
-        private readonly Label status_label;
-        private readonly Label measurement_label;
-        private readonly Label elapsed_label;
-        private readonly Label progress_notice;
-        private readonly Button start_button;
-        private readonly ComboBox source_mode;
-        private readonly TextBox source_value;
-        private readonly Button browse_button;
-        private readonly ProgressBar progress_bar;
-        private readonly ListView stage_history;
-        private readonly System.Windows.Forms.Timer progress_timer;
-        private readonly string target_user_sid;
-        private readonly bool administrator_available;
-        private readonly Stopwatch elapsed = new Stopwatch();
-        private string progress_message = "";
-        private string active_directory = "";
-        private string current_stage = "准备";
-        private string last_progress_error = "";
-        private string diagnostic_context = "尚未开始升级。";
-        private worker_progress? latest_progress;
-        private long progress_sequence;
-        private int progress_issue_count;
-        private double worker_started_at;
-        private double extraction_seconds;
-        private bool progress_unavailable;
-        private bool running;
-        private bool shutting_down;
-
-        // The public inspection constructor never triggers UAC merely because a verification host calls Show().
-        public upgrade_form(bool auto_start) : this(auto_start, upgrade_program.current_user_sid(), false)
-        {
-        }
-
-        internal upgrade_form(bool auto_start, string initiating_user_sid, bool elevate_on_show)
-        {
-            target_user_sid = upgrade_program.validate_user_sid(initiating_user_sid);
-            using (var identity = WindowsIdentity.GetCurrent()) { administrator_available = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator); }
-            Text = "Windows 11 官方最新版 · 专业工作站版";
-            ClientSize = new Size(920, 850);
-            MinimumSize = new Size(800, 740);
-            StartPosition = FormStartPosition.CenterScreen;
-            Font = new Font("Microsoft YaHei UI", 10);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 14, Padding = new Padding(22, 16, 22, 14) };
-            foreach (float height in new float[] { 48, 26, 105, 36, 38, 40, 48, 52, 16, 56, 24, 36 })
-            {
-                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
-            }
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-            heading_label = new Label { Text = "Windows 11 官方最新版", Dock = DockStyle.Fill, Font = new Font(Font.FontFamily, 22, FontStyle.Bold), AutoEllipsis = true };
-            target_label = new Label { Text = "专业工作站版 · 自动匹配系统语言 · Intel / AMD x64", Dock = DockStyle.Fill, AutoEllipsis = true };
-            layout.Controls.Add(heading_label, 0, 0);
-            layout.Controls.Add(target_label, 0, 1);
-            layout.Controls.Add(new Label
-            {
-                Text = "保留文件、应用和现有账户；按硬件检查并调整设置。\n工作站版需要有效授权，程序不提供或绕过 Windows 激活。\n点击升级即同意 Windows 许可条款和自动重启。请先保存工作、备份重要文件并保持通电。\n以运行时微软官方目录和映像验证结果确认目标版本；硬件政策绕过不代表微软正式支持。",
-                Dock = DockStyle.Fill
-            }, 0, 2);
-            source_mode = new ComboBox { Name = "media_source", DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, Enabled = administrator_available };
-            source_mode.Items.AddRange(new object[] { "自动获取微软官方最新版（默认）", "使用微软官网下载页面提供的 ISO 链接", "使用已下载的本地 ISO" });
-            source_mode.SelectedIndex = 0;
-            layout.Controls.Add(source_mode, 0, 3);
-            var source_row = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
-            source_row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            source_row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108));
-            source_value = new TextBox { Name = "media_source_value", Dock = DockStyle.Fill, Enabled = false, MaxLength = 16384 };
-            browse_button = new Button { Text = "选择 ISO…", Dock = DockStyle.Fill, Enabled = false };
-            source_row.Controls.Add(source_value, 0, 0);
-            source_row.Controls.Add(browse_button, 1, 0);
-            layout.Controls.Add(source_row, 0, 4);
-            layout.Controls.Add(new Label { Text = "自动解析受阻时，可打开微软官方下载页，选择链接或本地 ISO 后重试。\n所有来源都须通过官方哈希、签名、版本、工作站版及语言验证。", Dock = DockStyle.Fill }, 0, 5);
-            start_button = new Button { Name = "start_upgrade", Text = administrator_available ? "一键升级" : "授权管理员权限", Dock = DockStyle.Fill };
-            layout.Controls.Add(start_button, 0, 6);
-            status_label = new Label { Name = "upgrade_status", Text = administrator_available ? "准备就绪" : "需要管理员授权后选择来源并开始。", Dock = DockStyle.Fill, AutoEllipsis = true };
-            layout.Controls.Add(status_label, 0, 7);
-            progress_bar = new ProgressBar { Dock = DockStyle.Fill, Style = ProgressBarStyle.Marquee, Visible = false };
-            layout.Controls.Add(progress_bar, 0, 8);
-            measurement_label = new Label { Name = "stage_measurement", Text = "按阶段显示实测进度；尚无可计算数据。", Dock = DockStyle.Fill, AutoEllipsis = true };
-            elapsed_label = new Label { Text = "总用时 0 秒", Dock = DockStyle.Fill };
-            progress_notice = new Label { Dock = DockStyle.Fill, AutoEllipsis = true };
-            layout.Controls.Add(measurement_label, 0, 9);
-            layout.Controls.Add(elapsed_label, 0, 10);
-            layout.Controls.Add(progress_notice, 0, 11);
-            stage_history = new ListView { Name = "stage_history", Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, GridLines = false, HideSelection = false };
-            stage_history.Columns.Add("阶段 / 操作", 470);
-            stage_history.Columns.Add("状态", 130);
-            stage_history.Columns.Add("用时", 190);
-            layout.Controls.Add(stage_history, 0, 12);
-            var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
-            var diagnosis = new Button { Name = "show_diagnostics", Text = "查看 / 复制诊断", AutoSize = true };
-            diagnosis.Click += async (_, __) =>
-            {
-                diagnosis.Enabled = false;
-                try { await show_diagnostics("运行诊断", "信息", diagnostic_context); }
-                finally { if (!diagnosis.IsDisposed) { diagnosis.Enabled = true; } }
-            };
-            var official = new Button { Text = "微软官方下载页", AutoSize = true };
-            official.Click += async (_, __) =>
-            {
-                try { diagnostic_window.open_official_page(); }
-                catch (Exception error)
-                {
-                    string location = launcher_diagnostics.record_failure(error, "open_official_page", active_directory);
-                    await show_diagnostics("无法打开官方下载页", "警告", error + "\n" + location);
-                }
-            };
-            var theme = new Button { Name = "toggle_theme", Text = "切换明暗", AutoSize = true };
-            theme.Click += (_, __) => { ui_palette.dark = !ui_palette.dark; ui_palette.apply(this); };
-            footer.Controls.AddRange(new Control[] { diagnosis, official, theme });
-            layout.Controls.Add(footer, 0, 13);
-            Controls.Add(layout);
-            source_mode.SelectedIndexChanged += (_, __) => { source_value.Clear(); update_source_controls(); };
-            browse_button.Click += async (_, __) =>
-            {
-                try
-                {
-                    using (var dialog = new OpenFileDialog { Title = "选择微软官方 ISO", Filter = "Windows ISO (*.iso)|*.iso", CheckFileExists = true, Multiselect = false })
-                    {
-                        if (dialog.ShowDialog(this) == DialogResult.OK) { source_value.Text = dialog.FileName; }
-                    }
-                }
-                catch (Exception error)
-                {
-                    string location = launcher_diagnostics.record_failure(error, "select_local_iso", active_directory);
-                    await show_diagnostics("无法选择本地 ISO", "警告", error + "\n" + location);
-                }
-            };
-            start_button.Click += async (_, __) => await start_upgrade();
-            progress_timer = new System.Windows.Forms.Timer { Interval = 250 };
-            progress_timer.Tick += (_, __) => refresh_progress();
-            FormClosing += (_, e) =>
-            {
-                if (should_block_close(running, e.CloseReason))
-                {
-                    e.Cancel = true;
-                    status_label.Text = "升级正在进行，请保持通电，等待安装程序完成当前阶段。";
-                }
-            };
-            FormClosed += (_, __) => { shutting_down = true; progress_timer.Stop(); };
-            Shown += async (_, __) =>
-            {
-                if (elevate_on_show && !administrator_available) { await request_elevation(auto_start); }
-                else if (auto_start) { await start_upgrade(); }
-            };
-            ui_palette.apply(this);
-        }
-
-        internal static bool should_block_close(bool is_running, CloseReason reason) => is_running && reason != CloseReason.WindowsShutDown;
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing) { progress_timer.Dispose(); }
-            base.Dispose(disposing);
-        }
-
-        private void update_source_controls()
-        {
-            source_mode.Enabled = administrator_available && !running;
-            source_value.Enabled = source_mode.Enabled && source_mode.SelectedIndex != 0;
-            browse_button.Enabled = source_mode.Enabled && source_mode.SelectedIndex == 2;
-        }
-
-        private async Task request_elevation(bool auto_start)
-        {
-            start_button.Enabled = false;
-            try
-            {
-                string arguments = (auto_start ? "--start " : "") + "--user-sid " + target_user_sid;
-                using (var elevated = Process.Start(new ProcessStartInfo(Application.ExecutablePath, arguments) { UseShellExecute = true, Verb = "runas" }))
-                {
-                    if (elevated == null) { throw new InvalidOperationException("管理员进程未能启动。"); }
-                }
-                Close();
-            }
-            catch (Win32Exception error) when (error.NativeErrorCode == 1223)
-            {
-                status_label.Text = "已取消管理员授权；系统未修改，可点击授权按钮重试。";
-                string diagnostic = launcher_diagnostics.record_failure(error, "administrator_elevation_cancelled", active_directory);
-                await show_diagnostics("管理员授权已取消", "信息", status_label.Text + "\n" + error + "\n" + diagnostic);
-            }
-            catch (Exception error)
-            {
-                status_label.Text = "无法取得管理员权限。";
-                string diagnostic = launcher_diagnostics.record_failure(error, "administrator_elevation", active_directory);
-                await show_diagnostics("无法启动管理员界面", "错误", error + "\n" + diagnostic);
-            }
-            finally
-            {
-                if (!IsDisposed && !Disposing) { start_button.Enabled = true; }
-            }
-        }
-
-        private async Task show_diagnostics(string title, string severity, string detail)
-        {
-            diagnostic_context = detail;
-            if (!shutting_down && !IsDisposed && !Disposing)
-            {
-                await diagnostic_window.show_async(this, title, severity, detail, active_directory);
-            }
-        }
-
-        private void refresh_progress()
-        {
-            if (!running || shutting_down || IsDisposed || Disposing) { return; }
-            elapsed_label.Text = "总用时 " + worker_progress.format_duration(elapsed.Elapsed.TotalSeconds);
-            try
-            {
-                var snapshot = worker_progress.read(active_directory, progress_sequence) ?? (progress_unavailable ? latest_progress : null);
-                progress_unavailable = false;
-                if (snapshot != null)
-                {
-                    latest_progress = snapshot;
-                    progress_sequence = snapshot.sequence;
-                    last_progress_error = "";
-                    current_stage = snapshot.stage;
-                    status_label.Text = diagnostic_sanitizer.sanitize(snapshot.message) + "\n阶段：" + worker_progress.stage_label(snapshot.stage) +
-                        (string.IsNullOrEmpty(snapshot.activity) ? "" : " / " + worker_progress.stage_label(snapshot.activity!));
-                    measurement_label.Text = snapshot.measurement_text();
-                    if (snapshot.measured_percent.HasValue)
-                    {
-                        progress_bar.Style = ProgressBarStyle.Continuous;
-                        progress_bar.Value = (int)Math.Floor(snapshot.measured_percent.Value);
-                    }
-                    else { progress_bar.Style = ProgressBarStyle.Marquee; }
-                    if (!string.IsNullOrEmpty(snapshot.target?.release))
-                    {
-                        heading_label.Text = "Windows 11 " + diagnostic_sanitizer.sanitize(snapshot.target!.release!);
-                        target_label.Text = "专业工作站版 · " + snapshot.target.culture +
-                            (string.IsNullOrEmpty(snapshot.target.version) ? " · 映像版本待验证" : " · " + snapshot.target.version);
-                        Text = heading_label.Text + " · 专业工作站版";
-                    }
-                    render_history(snapshot);
-                }
-                if (latest_progress != null)
-                {
-                    double age = Math.Max(0, (DateTimeOffset.UtcNow - worker_progress.parse_time(latest_progress.updated_utc)).TotalSeconds);
-                    progress_notice.Text = age >= 10
-                        ? "等待新的阶段数据（最近更新 " + worker_progress.format_duration(age) + "前）；工作进程尚未退出。"
-                        : "显示当前阶段实测值；安装后的重启过程由 Windows 接管。";
-                    update_history_durations();
-                }
-            }
-            catch (FileNotFoundException error)
-            {
-                show_progress_fallback();
-                if (elapsed.Elapsed.TotalSeconds - worker_started_at >= 15) { record_progress_failure(error); }
-            }
-            catch (Exception error)
-            {
-                show_progress_fallback();
-                record_progress_failure(error);
-            }
-        }
-
-        private void show_progress_fallback()
-        {
-            progress_unavailable = true;
-            string message = Volatile.Read(ref progress_message);
-            if (!string.IsNullOrEmpty(message)) { status_label.Text = diagnostic_sanitizer.sanitize(message); }
-            progress_bar.Style = ProgressBarStyle.Marquee;
-            measurement_label.Text = "结构化进度暂不可用，无法确认当前百分比、速度或剩余时间。";
-            progress_notice.Text = "正在等待可验证的阶段数据；文本输出仅供参考，最终状态以结果记录为准。";
-        }
-
-        private void record_progress_failure(Exception error)
-        {
-            string identity = error.GetType().FullName + ":" + error.Message;
-            if (identity == last_progress_error) { return; }
-            last_progress_error = identity;
-            progress_issue_count++;
-            launcher_diagnostics.record_failure(error, "read_progress", active_directory);
-        }
-
-        private void render_history(worker_progress snapshot)
-        {
-            stage_history.BeginUpdate();
-            try
-            {
-                stage_history.Items.Clear();
-                stage_history.Items.Add(new ListViewItem(new[] { worker_progress.stage_label("extract_resources"), "完成", worker_progress.format_duration(extraction_seconds) }));
-                foreach (var step in snapshot.steps ?? Array.Empty<progress_step>())
-                {
-                    string state = step.status == "succeeded" ? "完成" : step.status == "running" ? "进行中" : step.status == "failed" ? "失败" : step.status;
-                    var item = new ListViewItem(new[] { worker_progress.stage_label(step.operation), state, "" }) { Tag = step };
-                    stage_history.Items.Add(item);
-                }
-                update_history_durations();
-                if (stage_history.Items.Count > 0) { stage_history.Items[stage_history.Items.Count - 1].EnsureVisible(); }
-            }
-            finally { stage_history.EndUpdate(); }
-        }
-
-        private void update_history_durations()
-        {
-            foreach (ListViewItem item in stage_history.Items)
-            {
-                if (item.Tag is progress_step step)
-                {
-                    var end = string.IsNullOrEmpty(step.ended_utc) ? DateTimeOffset.UtcNow : worker_progress.parse_time(step.ended_utc!);
-                    item.SubItems[2].Text = worker_progress.format_duration(Math.Max(0, (end - worker_progress.parse_time(step.started_utc)).TotalSeconds));
-                }
-            }
-        }
-
-        private async Task extract_resources(string directory)
-        {
-            string[] names = { "upgrade_worker.ps1", "upgrade_diagnostics.ps1", "hardware_policy.ps1", "system_settings.ps1", "media_inspection.ps1", "media_source.ps1", "post_upgrade.ps1", "languages.csv", "optimizations.csv", "error_codes.csv", "Fido.ps1" };
-            long total = 0;
-            foreach (string name in names)
-            {
-                using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(name) ?? throw new IOException("Missing embedded resource: " + name))
-                {
-                    total = checked(total + resource.Length);
-                }
-            }
-            long copied = 0;
-            var buffer = new byte[64 * 1024];
-            var clock = Stopwatch.StartNew();
-            progress_bar.Style = ProgressBarStyle.Continuous;
-            for (int index = 0; index < names.Length; index++)
-            {
-                using (var source = Assembly.GetExecutingAssembly().GetManifestResourceStream(names[index]) ?? throw new IOException("Missing embedded resource: " + names[index]))
-                using (var target = new FileStream(Path.Combine(directory, names[index]), FileMode.CreateNew, FileAccess.Write, FileShare.None, buffer.Length, true))
-                {
-                    int count;
-                    while ((count = await source.ReadAsync(buffer, 0, buffer.Length)) != 0)
-                    {
-                        await target.WriteAsync(buffer, 0, count);
-                        copied += count;
-                        if (!shutting_down && !IsDisposed && !Disposing)
-                        {
-                            progress_bar.Value = total == 0 ? 0 : (int)(100.0 * copied / total);
-                            measurement_label.Text = "准备文件 " + (index + 1) + "/" + names.Length + " · " +
-                                (total == 0 ? "" : (100.0 * copied / total).ToString("0.00", CultureInfo.InvariantCulture) + "% · ") +
-                                copied.ToString("N0", CultureInfo.InvariantCulture) + " / " + total.ToString("N0", CultureInfo.InvariantCulture) + " 字节";
-                            if (copied > 0 && clock.Elapsed.TotalSeconds > 0)
-                            {
-                                double rate = copied / clock.Elapsed.TotalSeconds;
-                                measurement_label.Text += "\n当前阶段平均速度 " + worker_progress.format_bytes(rate) + "/秒 · 预计剩余 " + worker_progress.format_duration((total - copied) / rate);
-                            }
-                            status_label.Text = "正在准备升级组件：" + names[index];
-                        }
-                    }
-                    await target.FlushAsync();
-                }
-                await Task.Yield();
-            }
-            extraction_seconds = clock.Elapsed.TotalSeconds;
-        }
-
-        private async Task start_upgrade()
-        {
-            if (running) { status_label.Text = "已有升级任务正在运行。"; return; }
-            if (!administrator_available) { await request_elevation(false); return; }
-            running = true;
-            start_button.Enabled = false;
-            update_source_controls();
-            progress_bar.Visible = true;
-            progress_bar.Style = ProgressBarStyle.Marquee;
-            elapsed.Restart();
-            progress_sequence = 0;
-            progress_issue_count = 0;
-            active_directory = "";
-            upgrade_program.run_directory = "";
-            current_stage = "launcher_lock";
-            diagnostic_context = "正在创建本次升级任务。";
-            latest_progress = null;
-            progress_unavailable = false;
-            last_progress_error = "";
-            progress_message = "";
-            stage_history.Items.Clear();
-            heading_label.Text = "Windows 11 官方最新版";
-            target_label.Text = "专业工作站版 · 正在解析和验证目标";
-            Text = "Windows 11 官方最新版 · 专业工作站版";
-            string work_path = "";
-            string stage = "launcher_lock";
-            Mutex? mutex = null;
-            bool acquired = false;
-            bool completed = false;
-            var capture_errors = new List<Exception>();
-            var cleanup_errors = new List<Exception>();
-            try
-            {
-                mutex = new Mutex(false, @"Global\onestep_upgrade_launcher");
-                bool abandoned = false;
-                try { acquired = mutex.WaitOne(0); }
-                catch (AbandonedMutexException) { acquired = true; abandoned = true; }
-                if (!acquired)
-                {
-                    status_label.Text = "已有升级界面正在运行。请查看该任务的进度。";
-                    await show_diagnostics("已有升级任务", "信息", status_label.Text);
-                    return;
-                }
-                stage = "private_run_directory";
-                var security = new DirectorySecurity();
-                security.SetAccessRuleProtection(true, false);
-                foreach (var sid in new[] { WellKnownSidType.BuiltinAdministratorsSid, WellKnownSidType.LocalSystemSid })
-                {
-                    security.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid, null), FileSystemRights.FullControl,
-                        InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-                }
-                work_path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "onestep_upgrade_" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(work_path, security);
-                active_directory = work_path;
-                upgrade_program.run_directory = work_path;
-                if (abandoned)
-                {
-                    File.WriteAllText(Path.Combine(work_path, "launcher_recovery.txt"),
-                        "utc=" + DateTime.UtcNow.ToString("o") + "\nPrevious launcher abandoned its lock. Worker preflight must determine current Setup state.\n", new UTF8Encoding(false));
-                    status_label.Text = "检测到上次界面异常退出，正在重新检查系统安装状态。";
-                }
-                stage = "media_input";
-                string? input_path = source_mode.SelectedIndex == 0 ? null : media_input.write(work_path,
-                    source_mode.SelectedIndex == 1 ? "official_url" : "local_iso", source_value.Text);
-                stage = "extract_resources";
-                await extract_resources(work_path);
-                stage = "worker_launch";
-                string arguments = "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + diagnostic_window.quote(Path.Combine(work_path, "upgrade_worker.ps1")) +
-                    " -RunDirectory " + diagnostic_window.quote(work_path) + " -TargetUserSid " + diagnostic_window.quote(target_user_sid) +
-                    (input_path == null ? "" : " -MediaInputFile " + diagnostic_window.quote(input_path));
-                var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"), arguments)
-                {
-                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                    StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
-                };
-                using (var process = new Process { StartInfo = info })
-                {
-                    File.WriteAllText(Path.Combine(work_path, "launcher_state.txt"), "utc=" + DateTime.UtcNow.ToString("o") +
-                        "\nrun_id=" + Path.GetFileName(work_path) + "\ntarget_user_sid=" + target_user_sid + "\noperation=upgrade\nstate=starting_worker\n", new UTF8Encoding(false));
-                    if (!process.Start()) { throw new InvalidOperationException("升级工作进程未能启动。"); }
-                    var stdout = launcher_diagnostics.capture_stream(process.StandardOutput, Path.Combine(work_path, "worker_stdout.txt"),
-                        work_path, message => Volatile.Write(ref progress_message, message));
-                    var stderr = launcher_diagnostics.capture_stream(process.StandardError, Path.Combine(work_path, "worker_stderr.txt"), work_path, null);
-                    worker_started_at = elapsed.Elapsed.TotalSeconds;
-                    progress_timer.Start();
-                    stage = "worker_running";
-                    current_stage = stage;
-                    try { File.AppendAllText(Path.Combine(work_path, "launcher_state.txt"), "worker_pid=" + process.Id + "\nstate=worker_running\n", new UTF8Encoding(false)); }
-                    catch (Exception state_error) { capture_errors.Add(new IOException("Worker launch state could not be persisted.", state_error)); }
-                    await Task.WhenAll(Task.Run(() => process.WaitForExit()), stdout, stderr);
-                    refresh_progress();
-                    progress_timer.Stop();
-                    foreach (var capture in new[] { await stdout, await stderr })
-                    {
-                        foreach (var error in capture.errors)
-                        {
-                            capture_errors.Add(new IOException("工作进程输出记录失败。原位置：" + capture.original_path + "；最终记录位置：" + capture.path, error));
-                        }
-                    }
-                    try
-                    {
-                        File.AppendAllText(Path.Combine(work_path, "launcher_state.txt"), "utc=" + DateTime.UtcNow.ToString("o") +
-                            "\nstate=worker_exited\nworker_exit_code=" + process.ExitCode + "\n", new UTF8Encoding(false));
-                    }
-                    catch (Exception state_error) { capture_errors.Add(new IOException("Worker exit state could not be persisted; exit_code=" + process.ExitCode, state_error)); }
-                    stage = "worker_result";
-                    var result = worker_result.read(work_path, process.ExitCode);
-                    completed = true;
-                    foreach (var error in capture_errors) { launcher_diagnostics.record_failure(error, "launcher_evidence", work_path); }
-                    if (!shutting_down && !IsDisposed && !Disposing)
-                    {
-                        int attention = result.attention_count + capture_errors.Count + progress_issue_count;
-                        status_label.Text = result.status == "already_current" ? result.message
-                            : result.status == "restart_required" ? "安装已交接，需要重新启动；尚未确认升级完成。"
-                            : "安装已交接，请等待 Windows 完成升级及重启。";
-                        diagnostic_context = status_label.Text + "\n" + result.message + "\n阶段：" + result.stage + "\n诊断位置：" + work_path;
-                        if (attention > 0)
-                        {
-                            status_label.Text += "\n有 " + attention + " 项清理或诊断问题，请查看记录。";
-                            await show_diagnostics("升级需要关注", "警告", diagnostic_context + "\n清理/诊断问题：" + attention);
-                        }
-                    }
-                }
-            }
-            catch (Exception error)
-            {
-                if (!IsDisposed && !Disposing) { progress_timer.Stop(); }
-                string diagnostic = launcher_diagnostics.record_failure(error, stage, work_path);
-                foreach (var capture_error in capture_errors) { diagnostic += "\n" + launcher_diagnostics.record_failure(capture_error, "launcher_evidence", work_path); }
-                if (!shutting_down && !IsDisposed && !Disposing)
-                {
-                    status_label.Text = "升级未完成，请查看可复制的错误详情。";
-                    await show_diagnostics("升级未完成", "错误", "阶段：" + stage + " / " + current_stage + "\n" + error + "\n" + diagnostic +
-                        "\n若自动来源解析受阻：打开微软官方下载页，改选官方链接或本地 ISO 后重试。验证要求保持有效。");
-                }
-            }
-            finally
-            {
-                if (acquired && mutex != null)
-                {
-                    try { mutex.ReleaseMutex(); }
-                    catch (Exception error) { cleanup_errors.Add(new InvalidOperationException("Launcher mutex release failed.", error)); }
-                }
-                if (mutex != null)
-                {
-                    try { mutex.Dispose(); }
-                    catch (Exception error) { cleanup_errors.Add(new InvalidOperationException("Launcher mutex disposal failed.", error)); }
-                }
-                foreach (var error in cleanup_errors) { launcher_diagnostics.record_failure(error, "launcher_lock_cleanup", work_path); }
-                running = false;
-                elapsed.Stop();
-                if (!IsDisposed && !Disposing)
-                {
-                    progress_timer.Stop();
-                    progress_bar.Visible = false;
-                    elapsed_label.Text = "总用时 " + worker_progress.format_duration(elapsed.Elapsed.TotalSeconds);
-                    start_button.Enabled = !completed;
-                    update_source_controls();
-                    if (cleanup_errors.Count > 0)
-                    {
-                        await show_diagnostics("诊断需要关注", "警告", diagnostic_context + "\n" + new AggregateException("Launcher cleanup failed.", cleanup_errors));
-                    }
-                }
             }
         }
     }

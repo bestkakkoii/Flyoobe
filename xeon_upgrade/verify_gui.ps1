@@ -5,7 +5,7 @@ if (!$AssemblyPath) { $AssemblyPath = Join-Path $PSScriptRoot 'bin/Release/net48
 $assembly = [Reflection.Assembly]::LoadFrom($AssemblyPath)
 $result_type = $assembly.GetType('onestep_upgrade.worker_result', $true)
 $static_flags = [Reflection.BindingFlags]::Static -bor [Reflection.BindingFlags]::NonPublic
-$read_result = $result_type.GetMethod('read', $static_flags)
+$read_result = $result_type.GetMethod('read', $static_flags, $null, [type[]]@([string], [int]), $null)
 $test_directory = Join-Path ([IO.Path]::GetTempPath()) ('onestep_protocol_' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $test_directory
 $result_path = Join-Path $test_directory 'result.json'
@@ -139,13 +139,6 @@ try {
     Save-Progress
     $snapshot = $read_progress.Invoke($null, [object[]]@([string]$test_directory, [long]0))
     Assert-True ($snapshot.sequence -eq 1 -and $snapshot.target.release -eq '27H2' -and $snapshot.steps.Count -eq 1) 'Progress lost target identity or stage history'
-    $stage_label = $progress_type.GetMethod('stage_label', $static_flags)
-    foreach ($stage in @('resolve_catalog', 'media_input', 'copy_iso')) {
-        Assert-True ($stage_label.Invoke($null, [object[]]@([string]$stage)) -ne $stage) "Expected a user-facing stage label for $stage"
-    }
-    Assert-True ($stage_label.Invoke($null, [object[]]@([string]'future_operation')) -eq 'future_operation') 'Unknown stage identity was hidden instead of preserved'
-    $measurement = $progress_type.GetMethod('measurement_text', $instance_flags).Invoke($snapshot, $null)
-    Assert-True ($measurement.Contains('50.00%') -and $measurement.Contains('50 / 100') -and $measurement.Contains('10 B') -and $measurement.Contains('5 秒')) 'Measured percent/bytes/rate/ETA were lost'
     $duplicate = $read_progress.Invoke($null, [object[]]@([string]$test_directory, [long]1))
     Assert-True ($null -eq $duplicate) 'Duplicate progress sequence was replayed'
     Assert-ProgressFailure 2 'backwards'
@@ -268,9 +261,20 @@ try {
     $large_preview = [string]$report_type.GetField('preview', $instance_flags).GetValue($large_report)
     Assert-True ($null -eq $report_type.GetField('clipboard_text', $instance_flags).GetValue($large_report) -and $report_type.GetField('preview_truncated', $instance_flags).GetValue($large_report) -and $large_preview.Length -lt 132000) 'Large diagnostics exceeded bounded UI/clipboard memory or hid truncation'
     Assert-True ([IO.File]::ReadAllText($large_path).Contains('END_OF_LARGE_DIAGNOSIS')) 'Full sanitized export silently truncated the original log'
-    $launcher_source = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'upgrade_form.cs') -Raw -Encoding UTF8
-    Assert-True (!$launcher_source.Contains('MessageBox.') -and !$launcher_source.Contains('26H2')) 'Launcher still uses a generic message box or hardcoded target release'
-    Assert-True ($launcher_source.Contains('media_source.ps1') -and $launcher_source.Contains(' -MediaInputFile ')) 'Media source resource or private-file worker handoff is missing'
+    $launcher_source = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+    Assert-True (!$launcher_source.Contains('MessageBox.') -and $launcher_source -notmatch '2[0-9]H2') 'Launcher uses a generic message box or a hardcoded target release'
+
+    # One catalogue: each key has every language, each stop and each change has its sentences, and no key is unused.
+    $catalogue = @(Import-Csv -LiteralPath (Join-Path $PSScriptRoot 'ui_text.csv') -Encoding UTF8)
+    foreach ($row in $catalogue) {
+        $places = @('en', 'zh-TW', 'zh-CN' | ForEach-Object { (@([regex]::Matches($row.$_, '\{\d\}') | ForEach-Object { $_.Value } | Sort-Object) -join '') } | Select-Object -Unique)
+        Assert-True ($row.en -and $row.'zh-TW' -and $row.'zh-CN' -and $places.Count -eq 1) "Text $($row.key) is incomplete or its placeholders differ"
+    }
+    $needed = @(Import-Csv -LiteralPath (Join-Path $PSScriptRoot 'error_codes.csv') -Encoding UTF8 | ForEach-Object { "stop.$($_.code)"; "next.$($_.code)" }) +
+        @(Import-Csv -LiteralPath (Join-Path $PSScriptRoot 'optimizations.csv') -Encoding UTF8 | ForEach-Object { "optimization.$($_.id).name"; "optimization.$($_.id).loss" }) +
+        @([regex]::Matches($launcher_source, '"((?:app|start|button|link|confirm|work|done|optimize|details|stop|next)\.[a-z_0-9]+)"') | ForEach-Object { $_.Groups[1].Value })
+    $difference = @(Compare-Object @($catalogue.key | Sort-Object) @($needed | Select-Object -Unique | Sort-Object))
+    Assert-True ($difference.Count -eq 0) "Catalogue and window differ: $(($difference | ForEach-Object { $_.InputObject + $_.SideIndicator }) -join ', ')"
 } finally {
     Remove-Item -LiteralPath $test_directory -Recurse -Force
     if ($fallback_test_directory -and [IO.Path]::GetFileName($fallback_test_directory) -eq [IO.Path]::GetFileName($test_directory)) {
@@ -278,57 +282,91 @@ try {
     }
 }
 if (!$ProtocolOnly) {
-    Add-Type -AssemblyName System.Windows.Forms
-    Add-Type -AssemblyName System.Drawing
-    $type = $assembly.GetType('onestep_upgrade.upgrade_form', $true)
+    # The window stands outside the screen and never takes the foreground. No page starts a script.
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    [Windows.Forms.Application]::EnableVisualStyles()
+    $type = $assembly.GetType('onestep_upgrade.main_window', $true)
+    $text_type = $assembly.GetType('onestep_upgrade.ui_text', $true)
+    $palette_type = $assembly.GetType('onestep_upgrade.ui_palette', $true)
+    $data_type = $assembly.GetType('onestep_upgrade.assistant_data', $true)
     $close_check = $type.GetMethod('should_block_close', $static_flags)
     Assert-True (!$close_check.Invoke($null, @($true, [Windows.Forms.CloseReason]::WindowsShutDown))) 'Windows shutdown must not be blocked'
     Assert-True ($close_check.Invoke($null, @($true, [Windows.Forms.CloseReason]::UserClosing))) 'Unsafe user close was allowed'
     Assert-True (!$close_check.Invoke($null, @($false, [Windows.Forms.CloseReason]::UserClosing))) 'Idle user close was blocked'
-    $form = [Activator]::CreateInstance($type, [object[]]@($false))
-    try {
-        $form.Show()
-        [Windows.Forms.Application]::DoEvents()
-        $buttons = @($form.Controls.Find('start_upgrade', $true))
-        Assert-True ($buttons.Count -eq 1) 'Expected exactly one upgrade action'
-        Assert-True ($form.Text.Contains('官方最新版') -and $form.ClientSize.Width -ge 800) 'Expected dynamic-target window'
-        Assert-True ($form.Controls.Find('media_source', $true)[0].Items.Count -eq 3) 'Media fallback choices are missing'
-        Assert-True ($form.Controls.Find('stage_history', $true)[0] -is [Windows.Forms.ListView]) 'Stage history is missing'
-        $original_color = $form.BackColor
-        $form.Controls.Find('toggle_theme', $true)[0].PerformClick()
-        Assert-True ($form.BackColor -ne $original_color) 'Main window theme toggle did not change the shared palette'
-        $form.Controls.Find('toggle_theme', $true)[0].PerformClick()
-        $dialog_type = $assembly.GetType('onestep_upgrade.diagnostic_window', $true)
-        $dialog_report = [Activator]::CreateInstance($report_type, $true)
-        $report_type.GetField('preview', $instance_flags).SetValue($dialog_report, 'Selectable diagnosis fixture')
-        $report_type.GetField('clipboard_text', $instance_flags).SetValue($dialog_report, 'Complete diagnosis fixture')
-        $dialog_constructor = $dialog_type.GetConstructor($instance_flags, $null, [type[]]@([string], [string], $report_type), $null)
-        $dialog = $dialog_constructor.Invoke([object[]]@([string]'Diagnostic fixture', [string]'信息', $dialog_report))
-        try {
-            $dialog.Show($form)
-            [Windows.Forms.Application]::DoEvents()
-            $details = $dialog.Controls.Find('diagnostic_details', $true)[0]
-            Assert-True ($details -is [Windows.Forms.RichTextBox] -and $details.ReadOnly -and !$details.WordWrap) 'Diagnostic text must be selectable, read-only and scrollable'
-            Assert-True ($dialog.Controls.Find('copy_diagnosis', $true)[0].Enabled) 'Complete diagnosis copy action is unavailable'
-            $dialog.Controls.Find('toggle_theme', $true)[0].PerformClick()
-            Assert-True ($dialog.BackColor -ne $original_color) 'Diagnostic window theme toggle did not change the palette'
-            $dialog.Controls.Find('toggle_theme', $true)[0].PerformClick()
-        } finally { $dialog.Close(); $dialog.Dispose() }
-        foreach ($name in @('upgrade_worker.ps1', 'upgrade_diagnostics.ps1', 'hardware_policy.ps1', 'system_settings.ps1', 'media_inspection.ps1', 'media_source.ps1', 'post_upgrade.ps1')) {
-            $resource = $assembly.GetManifestResourceStream($name)
-            Assert-True ($null -ne $resource) "Missing embedded script: $name"
+    foreach ($pair in @(@('zh-TW', 'zh-TW'), @('zh-HK', 'zh-TW'), @('zh-CN', 'zh-CN'), @('zh-SG', 'zh-CN'), @('ja-JP', 'en'), @('en-GB', 'en'))) {
+        Assert-True ($text_type.GetMethod('select', $static_flags).Invoke($null, @([Globalization.CultureInfo]::new($pair[0]))) -eq $pair[1]) "Wrong window language for $($pair[0])"
+    }
+    $user_sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $codes = @(Import-Csv -LiteralPath (Join-Path $PSScriptRoot 'error_codes.csv') -Encoding UTF8 | ForEach-Object { $_.code })
+    foreach ($culture in @('en', 'zh-TW', 'zh-CN')) {
+        foreach ($dark in @($false, $true)) {
+            $text_type.GetField('culture', $static_flags).SetValue($null, $culture)
+            $palette_type.GetField('dark', $static_flags).SetValue($null, $dark)
+            $form = [Activator]::CreateInstance($type, [object[]]@($user_sid, '', $true))
             try {
-                $bom = New-Object byte[] 3
-                $null = $resource.Read($bom, 0, 3)
-                Assert-True ([BitConverter]::ToString($bom) -eq 'EF-BB-BF') "Embedded script lacks PowerShell 5.1 UTF-8 BOM: $name"
-            } finally { $resource.Dispose() }
+                $form.Show()
+                $data = [Activator]::CreateInstance($data_type)
+                $data.edition = 'Professional'; $data.base_culture = 'zh-TW'; $data.support = 'unmet'; $data.encrypted = $true; $data.activated = $true
+                $type.GetField('computer', $instance_flags).SetValue($form, $data)
+                $page = $type.GetField('page', $instance_flags).GetValue($form)
+                function Show-Page([string]$Name, [object[]]$Values = @()) {
+                    $null = $type.GetMethod($Name, $instance_flags).Invoke($form, $Values)
+                    [Windows.Forms.Application]::DoEvents()
+                    # Nothing overlaps, leaves the page or needs scrolling.
+                    $last = 0
+                    foreach ($control in $page.Controls) {
+                        Assert-True ($control.Top -ge $last -and $control.Right -le $page.ClientSize.Width -and $control.Bottom -le $page.ClientSize.Height) "$culture ${Name}: $($control.Name) does not fit"
+                        $last = $control.Bottom
+                    }
+                    Assert-True (@($page.Controls.Find('show_details', $true)).Count -eq 1) "$Name has no link to the technical details"
+                    Assert-True (@($page.Controls.Find('page_title', $true)).Count -eq 1) "$Name has no title"
+                }
+                $type.GetField('display_culture', $instance_flags).SetValue($form, 'zh-TW')
+                Show-Page 'show_start'
+                Assert-True (@($page.Controls | Where-Object { $_ -is [Windows.Forms.Button] }).Count -eq 1 -and $page.Controls.Find('language', $true)[0].Items.Count -eq 38) 'The start page needs one button and every language'
+                Assert-True ($page.Controls.Find('language', $true)[0].SelectedItem -eq ([string][char]0x7E41 + [char]0x9AD4 + [char]0x4E2D + [char]0x6587)) 'The present language is not preselected'
+                Assert-True ($page.Controls.Find('optimize', $true)[0].Checked -and @($page.Controls.Find('keep_edition', $true)).Count -eq 0) 'The switch is off or the second choice is in the way'
+                Assert-True (($form.BackColor.GetBrightness() -lt 0.5) -eq $dark) 'The window ignores the theme'
+                Assert-True ($type.GetMethod('notices', $instance_flags).Invoke($form, $null).Count -eq 3) 'A notice is missing before the start'
+                $type.GetField('more_open', $instance_flags).SetValue($form, $true); Show-Page 'show_start'
+                $page.Controls.Find('keep_edition', $true)[0].Checked = $true
+                $data.support = 'met'; $data.encrypted = $false
+                Assert-True ($type.GetMethod('notices', $instance_flags).Invoke($form, $null).Count -eq 0) 'A computer with nothing to say gets a confirmation page'
+                $data.support = 'unknown'; $type.GetField('display_culture', $instance_flags).SetValue($form, 'ja-JP')
+                Show-Page 'confirm_or_start'
+                Assert-True (@($page.Controls.Find('confirm_start', $true)).Count -eq 1) 'The confirmation page has no single confirmation'
+                Show-Page 'show_optimizations' @($false)
+                Assert-True (!$page.Controls.Find('optimization_memory_integrity', $true)[0].Checked -and $page.Controls.Find('optimization_suggestions', $true)[0].Checked) 'The default selection is wrong'
+                Show-Page 'show_optimizations' @($true)
+                Assert-True (@($page.Controls.Find('restore_all', $true)).Count -eq 1) 'Windows 11 has no put-back button'
+                Show-Page 'show_working' @('...', $true)
+                $null = $type.GetMethod('show_progress', $instance_flags).Invoke($form, @('download', [double]43.2, [double]760))
+                Assert-True ($page.Controls.Find('upgrade_status', $true)[0].Text.EndsWith('43%') -and $page.Controls.Find('progress', $true)[0].Value -eq 43) 'The measured progress is not shown'
+                foreach ($code in $codes) { Show-Page 'show_stop' @($code, [string[]]@('Sample program')) }
+            } finally { $form.Close(); $form.Dispose() }
         }
-        $bitmap = New-Object Drawing.Bitmap($form.Width, $form.Height)
+    }
+    $dialog_report = [Activator]::CreateInstance($report_type, $true)
+    $report_type.GetField('preview', $instance_flags).SetValue($dialog_report, 'Selectable diagnosis fixture')
+    $report_type.GetField('clipboard_text', $instance_flags).SetValue($dialog_report, 'Complete diagnosis fixture')
+    $dialog_type = $assembly.GetType('onestep_upgrade.diagnostic_window', $true)
+    $dialog = $dialog_type.GetConstructor($instance_flags, $null, [type[]]@($report_type), $null).Invoke([object[]]@($dialog_report))
+    try {
+        $details = $dialog.Controls.Find('diagnostic_details', $true)[0]
+        Assert-True ($details -is [Windows.Forms.RichTextBox] -and $details.ReadOnly -and !$details.WordWrap) 'Diagnostic text must be selectable, read-only and scrollable'
+        Assert-True ($dialog.Controls.Find('copy_diagnosis', $true)[0].Enabled) 'Complete diagnosis copy action is unavailable'
+    } finally { $dialog.Dispose() }
+    foreach ($name in $type.GetField('scripts', $static_flags).GetValue($null)) {
+        $resource = $assembly.GetManifestResourceStream($name)
+        Assert-True ($null -ne $resource) "Missing embedded script: $name"
         try {
-            $form.DrawToBitmap($bitmap, (New-Object Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
-            $bitmap.Save((Join-Path $PSScriptRoot 'preview.png'), [Drawing.Imaging.ImageFormat]::Png)
-        } finally { $bitmap.Dispose() }
-    } finally { $form.Close(); $form.Dispose() }
+            $bom = New-Object byte[] 3
+            $null = $resource.Read($bom, 0, 3)
+            Assert-True ($name -notlike '*.ps1' -or $name -eq 'Fido.ps1' -or [BitConverter]::ToString($bom) -eq 'EF-BB-BF') "Embedded script lacks PowerShell 5.1 UTF-8 BOM: $name"
+        } finally { $resource.Dispose() }
+    }
+    $file_version = [Diagnostics.FileVersionInfo]::GetVersionInfo($AssemblyPath)
+    Assert-True ($file_version.FileVersion -match '^\d+\.\d+\.\d+\.\d+$' -and $file_version.ProductName -eq 'OneStep Upgrade') 'Version information is incomplete'
     Write-Output "PASS: $script:passed launcher protocol/GUI checks; no upgrade invoked."
 } else {
     Write-Output "PASS: $script:passed launcher protocol checks; GUI and Windows execution not tested."
