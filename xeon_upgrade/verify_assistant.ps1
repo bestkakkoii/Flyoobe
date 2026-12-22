@@ -28,6 +28,15 @@ Assert-That ($task.Actions[0].Arguments -ceq "--finish $run --user-sid $sid" -an
 Assert-That ($task.Principal.RunLevel -eq 'Highest' -and $task.Triggers.Count -eq 1 -and !$task.Settings.StopIfGoingOnBatteries) 'The continuation has wrong conditions.'
 foreach ($bad in @({ Get-ContinuationTask 'x.exe' $sid }, { Get-ContinuationTask 'C:\a.exe' 'S-1-5-18' }, { Get-ContinuationTask 'C:\a.exe' $sid '..' })) { Assert-That ((Get-Code $bad) -eq 'upgrade.internal.unexpected') 'A bad continuation was accepted.' }
 
+# The task list is a stand-in: only the decision is checked.
+$script:removed = 0; $script:fake_arguments = "--user-sid $sid"
+function Get-ScheduledTask { [CmdletBinding()] param($TaskName) return [pscustomobject]@{ Actions = @([pscustomobject]@{ Arguments = $script:fake_arguments }) } }
+function Unregister-ScheduledTask { [CmdletBinding(SupportsShouldProcess = $true)] param($TaskName) $script:removed++ }
+Unregister-Continuation -ResumeOnly; Assert-That ($script:removed -eq 1) 'The program would open at every sign-in.'
+$script:fake_arguments = "--finish $run --user-sid $sid"
+Unregister-Continuation -ResumeOnly; Assert-That ($script:removed -eq 1) 'A check removed the end of an upgrade.'
+Unregister-Continuation; Assert-That ($script:removed -eq 2) 'The finished upgrade kept its task.'
+
 $handlers = @(Get-CleanupHandler | ForEach-Object { ($_ -split '\\')[-1] })
 Assert-That ($handlers -contains 'Temporary Files') 'The safe cleaning finds no handler.'
 Assert-That (@($handlers | Where-Object { $_ -match 'Recycle|Downloads|Previous Installations' }).Count -eq 0) 'The cleaning would touch files of the user.'

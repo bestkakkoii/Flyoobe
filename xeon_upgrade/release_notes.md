@@ -1,33 +1,58 @@
-# 0.3.0 原始碼更新紀錄
+# OneStep Upgrade 0.4.0.0
 
-日期：**2026-12-10，Asia/Taipei**。
+One file, one click: from Windows 10 to Windows 11, with your files, programs and accounts kept. · 一個檔案、按一下，從 Windows 10 升級到 Windows 11，檔案、程式和帳戶都保留。 · 一个文件、点一下，从 Windows 10 升级到 Windows 11，文件、程序和账户都保留。
 
-本次原始碼版本為 `0.3.0`，組件名稱維持 `flyoobe_upgrade.exe`。現有 GitHub Release 仍為 `xeon-v0.1.1`；這次沒有發布新的執行檔。完整使用、來源選擇、建置及還原方式見 [README](README.md)，實際驗證與限制見 [verification.md](verification.md)。
+## English
 
-## 動態官方版本與解析失敗
+Download `onestep_upgrade.exe` below, save your work, make a backup, open the file and click **Upgrade to Windows 11**. [How to use it](https://github.com/bestkakkoii/Flyoobe/blob/main/README.md)
 
-移除執行流程中的固定 `26H2`／`26300` 目標。從同一份微軟官方 Windows 11 x64 下載頁擷取當下版本、x64 產品 ID、系統語言對應 SHA256、來源頁雜湊及時間，供本次工作使用。目標版本別維持專業工作站版。
+New in this version:
 
-舊 Fido 的退出碼 3 可能來自多種語言或連結請求失敗，且指定 x64 仍可能先請求 ARM 資料。新版直接依官方頁面提供的 x64 產品走官方 API，只請求需要的架構與語系；伺服器回傳的全部錯誤、HTTP 狀態、請求階段及原始例外會保留。沒有根據截圖的退出碼自行判定為某個特定伺服器拒絕原因。
+- One window with one button, in English and Chinese, light and dark.
+- All 38 languages of Windows 11.
+- Keep your present edition of Windows if you do not want Pro for Workstations.
+- The program checks the computer first and says in one sentence what to do when something is in the way.
+- It opens again after the restart and tells you that it is done.
+- A lighter Windows 11 with one switch, and one button that puts everything back.
 
-自動連結發行若被微軟拒絕，可開啟官方下載頁，貼上新取得的官方 ISO URL，或選擇已下載的 ISO。這兩種來源仍必須通過本次官方 SHA256、Microsoft 簽章與映像內容檢查；不會把使用者提供的短效連結寫死，也不會降低驗證要求。
+**Please note:** a real computer has completed the upgrade with the previous source version. The following new parts have passed their checks but have **not yet run on a real computer**: a language other than the present one, keeping the edition, the changes for a lighter Windows 11, and the continuation after a restart. A backup matters.
 
-## 可計算的進度
+The file has no signature. If Windows shows a blue warning, click **More info**, then **Run anyway**. Compare the file with `SHA256SUMS.txt` if you want to be sure.
 
-下載及續傳、ISO 複製、SHA256 計算顯示已處理／總位元組、百分比、測得速度與預估剩餘時間。續傳的速度計算排除先前已有的位元組。DISM 顯示實際輸出的百分比，設定階段依已處理項目數計算。其他階段顯示目前操作、已耗時間與階段紀錄，不製造整體百分比。
+## 繁體中文
 
-進度資料原子更新、限制更新頻率並驗證執行身分。進度記錄失敗會留下診斷，不能中斷或放棄已啟動的 Windows 安裝器。
+下載下方的 `onestep_upgrade.exe`，儲存工作、備份檔案，開啟後按**升級到 Windows 11**。[使用方法](https://github.com/bestkakkoii/Flyoobe/blob/main/README.zh-TW.md)
 
-## 自製診斷面板
+這一版的新功能：
 
-錯誤、警告及一般結果改用可調整大小、可捲動與選取文字的自製面板，提供完整診斷複製／匯出、紀錄資料夾與官方下載頁入口。完整報告會遮蔽短效 URL 查詢值及產品金鑰，排除私有來源輸入檔；大型報告明確標示畫面預覽及剪貼簿限制，保留完整匯出內容。主介面與診斷介面共用深淺配色。
+- 一個視窗、一個按鈕，有中文與英文，淺色與深色。
+- 支援 Windows 11 的全部 38 種語言。
+- 不想使用專業工作站版時，可以保留目前的 Windows 版本。
+- 開始前先檢查電腦；有問題時用一句話告訴您該怎麼做。
+- 重新開機後會自動開啟，告訴您已經完成。
+- 一個開關讓 Windows 11 更輕快，一個按鈕全部還原。
 
-## 固定本次目標、保留既有保護
+**請注意：** 先前的原始碼版本已在一部真實電腦上完成升級。以下新功能通過了檢查，但**還沒有在真實電腦上執行過**：選擇與目前不同的語言、保留版本、讓 Windows 11 更輕快的調整，以及重新開機後的接續。請務必備份。
 
-取得最新版本後，單次工作不再改選其他版本。離線映像檢查產生實際目標版本，Setup 完成 hook 以 schema 2 保存的版本／版本別／組建核對重啟結果；允許同組建的較新修訂，不在重啟後重新查詢網站。舊 schema 1 僅保留原有工作的設定還原／安裝回復支援。
+這個檔案沒有簽章。Windows 出現藍色警告時，請按**其他資訊**，再按**仍要執行**。想確認檔案時，可與 `SHA256SUMS.txt` 比對。
 
-沿用 CPU 實際能力檢查、保留應用程式的 Setup 掃描、原始使用者 SID、設定原值日誌與衝突保留還原。完整映像驗證後才判斷是否已符合目標；必要時只套用設定，避免重裝或降級。
+## 简体中文
 
-本次使用既有 Linux PowerShell、靜態分析與官方 net48 參考組件進行可執行檢查。Windows GUI／UAC、Windows PowerShell 5.1 原生執行、完整 MSBuild、真實 ISO 掛載、Setup 與 OS 升級未執行；逐項證據集中於驗證紀錄。
+下载下方的 `onestep_upgrade.exe`，保存工作、备份文件，打开后点**升级到 Windows 11**。[使用方法](https://github.com/bestkakkoii/Flyoobe/blob/main/README.zh-CN.md)
 
-前一版修正的歷史內容可查看 [0.2.0 提交](https://github.com/bestkakkoii/Flyoobe/commit/8710eaad59bc990c43bce7d557d740d7a64d94fc)。Flyoobe MIT 與內附 Fido GPL-3.0-or-later 原始碼／授權維持完整。
+这一版的新功能：
+
+- 一个窗口、一个按钮，有中文与英文，浅色与深色。
+- 支持 Windows 11 的全部 38 种语言。
+- 不想使用专业工作站版时，可以保留当前的 Windows 版本。
+- 开始前先检查电脑；有问题时用一句话告诉您该怎么做。
+- 重启后会自动打开，告诉您已经完成。
+- 一个开关让 Windows 11 更轻快，一个按钮全部还原。
+
+**请注意：** 先前的源代码版本已在一台真实电脑上完成升级。以下新功能通过了检查，但**还没有在真实电脑上运行过**：选择与当前不同的语言、保留版本、让 Windows 11 更轻快的调整，以及重启后的接续。请务必备份。
+
+这个文件没有签名。Windows 出现蓝色警告时，请点**更多信息**，再点**仍要运行**。想确认文件时，可与 `SHA256SUMS.txt` 比对。
+
+---
+
+Fork of [builtbybel/Flyoobe](https://github.com/builtbybel/Flyoobe) (MIT), not an official version of it. Contains [Fido](https://github.com/pbatard/Fido) v1.72 (GPL-3.0-or-later), unmodified. The source of this build is attached to this release.

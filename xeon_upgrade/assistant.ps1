@@ -73,6 +73,8 @@ function Get-OptimizationJournal([string]$Root) {
 }
 
 function Invoke-Check([string]$UserSid) {
+    # The restart that opened this program again is over.
+    Unregister-Continuation -ResumeOnly
     $cv = Get-ItemProperty 'HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion' -ErrorAction Stop
     $build = [int]$cv.CurrentBuildNumber
     $base = (Get-ItemProperty -LiteralPath 'HKLM:/SYSTEM/CurrentControlSet/Control/Nls/Language' -Name InstallLanguage -ErrorAction Stop).InstallLanguage

@@ -26,8 +26,11 @@ function Register-Continuation([string]$UserSid, [string]$RunId = '') {
     $null = Register-ScheduledTask -TaskName $script:continuation_name -InputObject (Get-ContinuationTask $executable $UserSid $RunId) -Force -ErrorAction Stop
 }
 
-function Unregister-Continuation {
-    if ($null -ne (Get-ScheduledTask -TaskName $script:continuation_name -ErrorAction Ignore)) {
+function Unregister-Continuation([switch]$ResumeOnly) {
+    $task = Get-ScheduledTask -TaskName $script:continuation_name -ErrorAction Ignore
+    if ($null -ne $task) {
+        # A task that still has to finish an upgrade stays until that is done.
+        if ($ResumeOnly -and $task.Actions[0].Arguments -match '--finish') { return }
         Unregister-ScheduledTask -TaskName $script:continuation_name -Confirm:$false -ErrorAction Stop
     }
 }
